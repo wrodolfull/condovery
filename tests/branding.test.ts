@@ -15,6 +15,7 @@ const brandedSurfaces=[
   'src/app/termos-de-uso/page.tsx',
   'src/app/relatorio/ads/[token]/page.tsx',
   'src/app/loja/[slug]/layout.tsx',
+  'src/app/[condominio]/loja/[slug]/layout.tsx',
   'src/components/HelpCenter.tsx',
   'src/components/LegalPage.tsx',
   'src/components/AdsAdmin.tsx',

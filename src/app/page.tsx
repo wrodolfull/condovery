@@ -21,7 +21,7 @@ import {checkoutAttemptStorageKey,parseCheckoutAttempt,type CheckoutAttempt} fro
 import {advanceSessionGeneration,currentSessionGeneration,sessionWasRevoked,SESSION_EXPIRED_EVENT} from '@/lib/session-expiry';
 import {parseMoneyInput} from '@/lib/money-input';
 import {mergeRefreshedOrders} from '@/lib/order-live-refresh';
-import {shopSharePath} from '@/lib/shop-slug';
+import {extractShopSlugFromPath,shopSharePath} from '@/lib/shop-slug';
 import {isCommercialProductCategory} from '@/lib/category-purpose';
 import {blankShopDraft,shopDraftKey,readShopDraft,type ShopDraft} from '@/lib/shop-draft';
 import {PAYMENT_METHODS,PAYMENT_LABELS,allowedPaymentMethods,type PaymentMethod} from '@/lib/payment-methods';
@@ -41,7 +41,7 @@ import {
   Pizza, IceCreamCone, Wrench, HeartPulse, House, Smartphone, PauseCircle, PlayCircle
 } from 'lucide-react';
 
-type Viewer={id:string;condominium_id:string;name:string;email:string;phone:string;avatar_image:string|null;role:'admin'|'resident';status:'pending'|'approved'|'suspended';tower:string;apartment:string;condominium_name:string;towers:string[];is_superadmin?:boolean};
+type Viewer={id:string;condominium_id:string;name:string;email:string;phone:string;avatar_image:string|null;role:'admin'|'resident';status:'pending'|'approved'|'suspended';tower:string;apartment:string;condominium_name:string;condominium_slug?:string;towers:string[];is_superadmin?:boolean};
 type Category={id:string;name:string;icon:string;is_active?:boolean};
 type Shop={id:string;slug:string;name:string;description:string;cover_image:string|null;logo_image:string|null;status?:string;is_open:boolean;delivery_enabled:boolean;delivery_fee_cents:number;pickup_enabled:boolean;lead_time:string;pickup_instructions?:string;whatsapp?:string;payment_methods:PaymentMethod[]};
 type Product={id:string;shop_id:string;shop_name?:string;is_open?:boolean;visibility:'available'|'unavailable'|'hidden';category_id:string;name:string;description:string;price_cents:number;promo_price_cents:number|null;image_url:string|null;stock:number|null;is_available?:boolean;lead_time?:string;is_featured?:boolean;option_groups?:OptionGroup[]};
@@ -406,9 +406,9 @@ export default function Page(){
     setError('');setView(next);
     if(next!=='shop'){
       const url=new URL(window.location.href);
-      if(url.searchParams.has('loja')||url.pathname.startsWith('/loja/')){
+      if(url.searchParams.has('loja')||extractShopSlugFromPath(url.pathname)){
         url.searchParams.delete('loja');
-        window.history.replaceState({},'/' + url.search);
+        window.history.replaceState({},'','/' + url.search);
       }
     }
     window.scrollTo({top:0,behavior:'smooth'});
@@ -599,10 +599,13 @@ export default function Page(){
   },[loadHome,loadMine,loadFavorites,loadShopFavorites]);
 
   useEffect(()=>{
-    const link=window.location.pathname.startsWith('/loja/')?decodeURIComponent(window.location.pathname.slice(6).split('/')[0]):new URLSearchParams(window.location.search).get('loja');
+    const fromPath=extractShopSlugFromPath(window.location.pathname);
+    const link=fromPath?.shopSlug??new URLSearchParams(window.location.search).get('loja');
     if(link&&/^(?:[0-9a-f]{8}-[0-9a-f-]{27,}|[a-z0-9]+(?:-[a-z0-9]+)*)$/i.test(link)){
       setSharedShopId(link);
-      fetch('/api/share/shop?slug='+encodeURIComponent(link)).then(async response=>response.ok?response.json():null).then(data=>{if(data)setSharedShopWelcome({shop:data.shop,condominium:data.condominium});}).catch(()=>{});
+      const shareParams=new URLSearchParams({slug:link});
+      if(fromPath?.condominiumSlug)shareParams.set('condominio',fromPath.condominiumSlug);
+      fetch('/api/share/shop?'+shareParams.toString()).then(async response=>response.ok?response.json():null).then(data=>{if(data)setSharedShopWelcome({shop:data.shop,condominium:data.condominium});}).catch(()=>{});
     }
     api<{google:boolean;passwordRecovery:boolean}>('auth/providers').then(r=>{
       setGoogleEnabled(r.google);setPasswordRecoveryEnabled(r.passwordRecovery);
@@ -908,12 +911,12 @@ export default function Page(){
       const data=await api<{shop:Shop;products:Product[]}>('shops/'+encodeURIComponent(id));
       const reviews=await api<PublicReviews>('shops/'+data.shop.id+'/reviews');
       setSelectedShop(data);setShopReviews(reviews);go('shop');
-      window.history.replaceState({},'',shopSharePath(data.shop.slug));
+      window.history.replaceState({},'',shopSharePath(data.shop.slug,viewer?.condominium_slug));
     }catch(e){fail(e);}finally{setBusy(false);}
   }
   async function shareShop(id:string,name:string){
     const shop=home.shops.find(item=>item.id===id)??(selectedShop?.shop.id===id?selectedShop.shop:null)??(myShop?.id===id?myShop:null);
-    const link=new URL(shop?.slug?shopSharePath(shop.slug):'/?loja='+encodeURIComponent(id),window.location.origin).toString();
+    const link=new URL(shop?.slug?shopSharePath(shop.slug,viewer?.condominium_slug):'/?loja='+encodeURIComponent(id),window.location.origin).toString();
     setShareFallback({link,name});
   }
   async function copyShopLink(link:string){

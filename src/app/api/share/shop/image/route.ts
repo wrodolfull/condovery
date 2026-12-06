@@ -7,13 +7,17 @@ export const dynamic='force-dynamic';
 const valid=/^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 export async function GET(req:NextRequest){
   const slug=req.nextUrl.searchParams.get('slug')||'';
+  const condo=req.nextUrl.searchParams.get('condominio')||'';
   if(slug.length>80||!valid.test(slug))return new NextResponse(null,{status:404});
+  if(condo&&(condo.length>80||!valid.test(condo)))return new NextResponse(null,{status:404});
+  const params:string[]=[slug];
+  const condoFilter=condo?(params.push(condo),' AND c.slug=$'+params.length):'';
   const found=await query<{mime:string;storage_key:string|null;bytes:Buffer|null}>(
     "SELECT m.mime,m.storage_key,m.bytes FROM shops s "+
     "JOIN condominiums c ON c.id=s.condominium_id AND c.is_active=true "+
     "JOIN media_assets m ON m.id=substring(s.logo_image from '^/api/media/([0-9a-f-]{36})$')::uuid "+
     "AND m.shop_id=s.id AND m.condominium_id=s.condominium_id "+
-    "WHERE s.slug=$1 AND s.status='approved' LIMIT 1",[slug]);
+    "WHERE s.slug=$1 AND s.status='approved'"+condoFilter+" LIMIT 1",params);
   const media=found.rows[0];
   if(!media||!['image/webp','image/png','image/jpeg'].includes(media.mime))return new NextResponse(null,{status:404});
   let bytes:Buffer;
