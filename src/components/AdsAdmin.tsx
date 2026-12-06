@@ -2,6 +2,7 @@
 import {prepareMarketplaceImage} from '@/lib/prepare-marketplace-image';
 import {ImageCropper} from '@/components/ImageCropper';
 import {AdvertiserReportAdmin} from '@/components/AdvertiserReportAdmin';
+import {apiFetch} from '@/lib/session-expiry';
 import {useCallback,useEffect,useState,type FormEvent} from 'react';
 type Campaign={id:string;condominium_id:string;merchant_name:string;headline:string;description:string;location:string;image_url:string;destination_url:string;starts_at:string;expires_at:string;enabled:boolean;contract_amount_cents:number;billing_status:'pending'|'invoiced'|'paid';commercial_partner:string;impressions:number;clicks:number};
 type AdsReport={condominiums:{condominium_id:string;condominium_name:string;campaigns:number;contracted_cents:string;received_cents:string;impressions:string;clicks:string}[];partners:{commercial_partner:string;campaigns:number;contracted_cents:string;received_cents:string}[];totals:{campaigns:number;contracted_cents:string;received_cents:string}};
@@ -9,7 +10,7 @@ const brl=(n:number|string)=>new Intl.NumberFormat('pt-BR',{style:'currency',cur
 type Tenant={id:string;name:string};
 const initial={condominium_id:'',merchant_name:'',headline:'',description:'',location:'Valinhos, SP',image_url:'',destination_url:'',starts_at:'',expires_at:'',enabled:true,contract_amount_cents:0,billing_status:'pending' as 'pending'|'invoiced'|'paid',commercial_partner:''};
 async function request(path:string,init?:RequestInit){
-  const response=await fetch('/api/'+path,{credentials:'same-origin',cache:'no-store',...init,headers:{'Content-Type':'application/json',...init?.headers}});
+  const response=await apiFetch('/api/'+path,{cache:'no-store',...init,headers:{'Content-Type':'application/json',...init?.headers}});
   const data=await response.json();
   if(!response.ok)throw new Error(data.error||'Não foi possível concluir a operação.');
   return data;
@@ -62,7 +63,7 @@ export function AdsAdmin({tenants}:{tenants:Tenant[]}){
     setUploading(true);setError('');
     try{
       const optimized=await prepareMarketplaceImage(file,10);const data=new FormData();data.append('file',optimized);data.append('condominium_id',form.condominium_id);
-      const res=await fetch('/api/media/ad',{method:'POST',body:data});
+      const res=await apiFetch('/api/media/ad',{method:'POST',body:data});
       const result=await res.json();
       if(!res.ok)throw new Error(result.error||'Erro no upload.');
       setForm(v=>({...v,image_url:result.url}));

@@ -14,3 +14,14 @@ export function sessionWasRevoked(
   if(path==='me'&&method==='DELETE')return false;
   return true;
 }
+
+export async function apiFetch(input:string,init?:RequestInit):Promise<Response>{
+  const generation=currentSessionGeneration();
+  const method=(init?.method??'GET').toUpperCase();
+  const normalizedPath=input.replace(/^\/api\//,'').split('?')[0];
+  const res=await fetch(input,{credentials:'same-origin',...init});
+  if(typeof window!=='undefined'&&sessionWasRevoked(res.status,normalizedPath,method,generation)){
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+  return res;
+}

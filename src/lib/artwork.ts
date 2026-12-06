@@ -72,7 +72,7 @@ export function getCategoryArtwork(name:string,icon?:string):string|null {
     'utensils':artwork.categoryRefeicoes,'coffee':artwork.categoryBebidas,
     'sparkles':artwork.categoryBeleza,'shirt':artwork.categoryModa,
     'gift':artwork.categoryPresentes,'shopping-bag':null,
-    'pizza':artwork.categoryLanches,'ice-cream-cone':artwork.categorySobremesas,
+    'pizza':'/categories/pizzas.webp','ice-cream-cone':artwork.categorySobremesas,
     'shopping-basket':artwork.categoryMercadinho,'wrench':artwork.categoryServicos,
     'heart-pulse':artwork.categorySaude,'house':artwork.categoryCasa,
     'smartphone':artwork.categoryEletronicos

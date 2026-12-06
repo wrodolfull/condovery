@@ -1,10 +1,12 @@
 'use client';
 import {prepareMarketplaceImage} from '@/lib/prepare-marketplace-image';
+import {apiFetch} from '@/lib/session-expiry';
 import {useCallback,useEffect,useState,type FormEvent} from 'react';
 import {Gift,Plus,ArrowLeft,MessageCircle} from 'lucide-react';
 type Item={id:string;user_id:string;title:string;description:string;image_url:string|null;status:'available'|'reserved'|'donated';owner_name:string;contact_whatsapp:string|null;created_at:string};
+const normalizeContact=(raw:string)=>{const d=raw.replace(/\D/g,'');return d.length>=10&&d.length<=11?'55'+d:d;};
 async function request(path:string,init?:RequestInit){
- const response=await fetch('/api/'+path,{credentials:'same-origin',cache:'no-store',...init,headers:{'Content-Type':'application/json',...init?.headers}});
+ const response=await apiFetch('/api/'+path,{cache:'no-store',...init,headers:{'Content-Type':'application/json',...init?.headers}});
  const data=await response.json();if(!response.ok)throw new Error(data.error||'Erro de comunicação.');return data;
 }
 export function Giveaways({viewerId}:{viewerId:string}){
@@ -54,7 +56,7 @@ export function Giveaways({viewerId}:{viewerId:string}){
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5*1024*1024){setError('Use JPG, PNG ou WebP de até 5 MB.');return;}
   setUploading(true);setError('');
   try{const optimized=await prepareMarketplaceImage(file,5);const data=new FormData();data.append('file',optimized);
-    const response=await fetch('/api/media/giveaway',{method:'POST',body:data});
+    const response=await apiFetch('/api/media/giveaway',{method:'POST',body:data});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||'Não foi possível enviar a foto.');
     setImage(result.url);
@@ -139,7 +141,7 @@ export function Giveaways({viewerId}:{viewerId:string}){
           style={{padding:'12px',borderRadius:12,border:'1px solid #fecaca',color:'#b91c1c',background:'#fff',fontWeight:700}}>Excluir anúncio</button>
       </div>}
       {current.user_id!==viewerId&&current.status==='available'&&current.contact_whatsapp?
-        <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+current.contact_whatsapp.replace(/\D/g,'')+'?text='+encodeURIComponent('Olá! Vi seu desapego "'+current.title+'" no Elevadoor. Ainda está disponível?')}
+        <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+normalizeContact(current.contact_whatsapp)+'?text='+encodeURIComponent('Olá! Vi seu desapego "'+current.title+'" no Elevadoor. Ainda está disponível?')}
           style={{display:'flex',gap:8,alignItems:'center',justifyContent:'center',padding:14,borderRadius:13,background:'#111',color:'#fff',textDecoration:'none',fontWeight:700}}><MessageCircle size={19}/>Tenho interesse</a>:
         <p style={{fontSize:13,color:'#666'}}>{current.user_id===viewerId?'Este é seu anúncio.':current.status!=='available'?'Este item não está disponível.':'O morador não informou contato para este item.'}</p>}
     </article>}

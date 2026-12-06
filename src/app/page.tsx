@@ -318,29 +318,49 @@ export default function Page(){
   const shopDraftScopeRef=useRef<string|null>(null);
   const shopDraftDirtyRef=useRef(false);
   const [shopDraftDirty,setShopDraftDirty]=useState(false);
+  const [tenantListRevision,setTenantListRevision]=useState(0);
   const viewerRef=useRef<Viewer|null>(null);
   viewerRef.current=viewer;
+  const clearTenantState=useCallback(()=>{
+    setSelectedShop(null);setSelectedProduct(null);setShopReviews(null);
+    setMyShop(null);setMyProducts([]);setSellerReviews([]);
+    setAdminData(null);setReports([]);setReportPage(0);setInvite('');setCustomCode('');
+    setHome(emptyHome);setAds([]);setCatalogProducts([]);setCatalogPage(0);setCategory('');
+    setShopDirectory({key:'',shops:[],nextCursor:null,hasMore:false});setCartShopLookup(null);setCartShopCatalog(null);
+    setOrders([]);setOrdersCursor(null);setSellerOrders([]);setSellerOrdersCursor(null);
+    setFavoriteIds([]);setFavoriteProducts([]);setFavoriteShopIds([]);setFavoriteShops([]);
+    setCart([]);setCheckoutKey(null);setPendingAttempt(null);setLastOrder(null);
+    setReopenWhatsAppUrl(null);setRevisedQuote(null);
+    setShopForm(blankShopDraft);shopDraftScopeRef.current=null;shopDraftDirtyRef.current=false;setShopDraftDirty(false);
+  },[]);
+  const clearSessionState=useCallback(()=>{
+    const prev=viewerRef.current;
+    if(shopDraftScopeRef.current){try{window.sessionStorage.removeItem(shopDraftScopeRef.current);}catch{}}
+    if(prev?.id&&prev.condominium_id){
+      try{window.localStorage.removeItem('condovery_cart:'+prev.id+':'+prev.condominium_id);}catch{}
+    }
+    try{window.localStorage.removeItem('condovery_cart');}catch{}
+    clearTenantState();
+    setViewer(null);setGoogleSignup(null);setAuthMode('login');
+    setAuthForm({name:'',email:'',phone:'',password:'',invite:'',tower:'',apartment:''});
+    setProfile({name:'',phone:'',tower:'',apartment:'',avatar_image:''});
+    setTenants([]);setTenantList([]);setTenantAdmin({condominium_id:'',name:'',email:'',password:''});
+    setNewPassword('');setDeleteConfirmation('');setDeletePassword('');
+    setShowDeleteAccount(false);setShowDeleteShop(false);setView('home');
+  },[clearTenantState]);
   useEffect(()=>{
     const expire=()=>{
       // The session can already have been cleared, or a later login succeeded.
       if(!viewerRef.current)return;
-      viewerRef.current=null;
       advanceSessionGeneration();
-      setViewer(null);setGoogleSignup(null);setAuthMode('login');
-      setView('home');setSelectedShop(null);setSelectedProduct(null);
-      setMyShop(null);setMyProducts([]);setAdminData(null);setTenants([]);setTenantList([]);
-      setHome(emptyHome);setAds([]);setOrders([]);setOrdersCursor(null);
-      setSellerOrders([]);setSellerOrdersCursor(null);
-      setFavoriteIds([]);setFavoriteProducts([]);setFavoriteShopIds([]);setFavoriteShops([]);
-      setCart([]);setCheckoutKey(null);setPendingAttempt(null);setLastOrder(null);
-      setShowDeleteAccount(false);setShowDeleteShop(false);
+      clearSessionState();
+      viewerRef.current=null;
       setError('Sua sessão expirou. Entre novamente.');
-      try{window.localStorage.removeItem('condovery_cart');}catch{}
     };
     // Session-expired events are sent only for revoked authenticated requests.
     window.addEventListener(SESSION_EXPIRED_EVENT,expire);
     return()=>window.removeEventListener(SESSION_EXPIRED_EVENT,expire);
-  },[]);
+  },[clearSessionState]);
   useEffect(()=>{
     // A suspended browser tab may keep showing outdated private information
     // even without another API call. Revalidate when it becomes visible.
@@ -558,13 +578,14 @@ export default function Page(){
         .catch(fail);
     },250);
     return()=>{active=false;clearTimeout(timer);};
-  },[view,platformTab,viewer?.is_superadmin,tenantPage,tenantSearch]);
+  },[view,platformTab,viewer?.is_superadmin,tenantPage,tenantSearch,tenantListRevision]);
   async function createTenant(e:React.FormEvent){
     e.preventDefault();setBusy(true);setError('');
     try{
       await api('platform/condominiums',{method:'POST',body:payload({
         ...tenantForm,custom_domain:tenantForm.custom_domain||undefined
       })});
+      setTenantListRevision(v=>v+1);
       await loadTenants();notify('Condomínio criado. Agora cadastre o administrador.');
       setTenantForm({name:'',slug:'',invite_code:'',tower_scheme:'letters',tower_count:30,custom_domain:''});
     }catch(e){fail(e);}finally{setBusy(false);}
@@ -586,9 +607,11 @@ export default function Page(){
     setBusy(true);setError('');setTenantMenuOpen(false);
     try{
       await api('platform/condominiums/switch',{method:'POST',body:payload({condominium_id:id})});
-      setCart([]);setPendingAttempt(null);setSelectedShop(null);setFavoriteIds([]);setFavoriteProducts([]);setFavoriteShopIds([]);setFavoriteShops([]);setOrders([]);setOrdersCursor(null);setSellerOrdersCursor(null);setMyShop(null);
+      clearTenantState();
       const data=await api<{viewer:Viewer}>('me');
-      setViewer(data.viewer);await refresh(data.viewer);
+      setViewer(data.viewer);
+      setProfile({name:data.viewer.name,phone:data.viewer.phone,tower:data.viewer.tower,apartment:data.viewer.apartment,avatar_image:data.viewer.avatar_image??''});
+      await refresh(data.viewer);
       go('admin');notify('Condomínio ativo alterado para '+data.viewer.condominium_name+'.');
     }catch(e){fail(e);}finally{setBusy(false);}
   }
@@ -643,10 +666,34 @@ export default function Page(){
     return()=>{active=false;};
   },[refresh]);
 
+  const cartStorageKey=viewer?.id&&viewer.condominium_id?'condovery_cart:'+viewer.id+':'+viewer.condominium_id:null;
+  const cartLoadedKeyRef=useRef<string|null>(null);
   useEffect(()=>{
-    try{const raw=window.localStorage.getItem('condovery_cart');if(raw){const parsed=JSON.parse(raw);if(Array.isArray(parsed))setCart(parsed);}}catch{}
-  },[]);
-  useEffect(()=>{try{window.localStorage.setItem('condovery_cart',JSON.stringify(cart));}catch{}},[cart]);
+    if(!cartStorageKey){cartLoadedKeyRef.current=null;setCart([]);return;}
+    let restored:CartItem[]=[];
+    try{
+      const raw=window.localStorage.getItem(cartStorageKey);
+      if(raw){
+        const parsed=JSON.parse(raw);
+        if(Array.isArray(parsed)){
+          restored=parsed.filter((item):item is CartItem=>
+            Boolean(item&&typeof item==='object'&&item.product&&typeof item.product.id==='string'&&
+              typeof item.product.shop_id==='string'&&typeof item.product.price_cents==='number'&&
+              typeof item.quantity==='number'&&Number.isInteger(item.quantity)&&item.quantity>0)
+          );
+        }
+      }
+    }catch{}
+    cartLoadedKeyRef.current=cartStorageKey;
+    setCart(restored);
+  },[cartStorageKey]);
+  useEffect(()=>{
+    if(!cartStorageKey||cartLoadedKeyRef.current!==cartStorageKey)return;
+    try{
+      if(cart.length)window.localStorage.setItem(cartStorageKey,JSON.stringify(cart));
+      else window.localStorage.removeItem(cartStorageKey);
+    }catch{}
+  },[cart,cartStorageKey]);
   const cartShopId=cart[0]?.product.shop_id;
   const requiresCartShopLookup=!!cartShopId&&!home.shops.some(shop=>shop.id===cartShopId)&&selectedShop?.shop.id!==cartShopId;
   useEffect(()=>{
@@ -754,7 +801,7 @@ export default function Page(){
       }).catch(e=>{if(active)fail(e);}).finally(()=>{if(active)setCatalogLoading(false);});
     },query.trim()?300:100);
     return()=>{active=false;window.clearTimeout(timer);};
-  },[viewer?.id,viewer?.status,view,category,query,catalogPage]);
+  },[viewer?.id,viewer?.status,viewer?.condominium_id,view,category,query,catalogPage]);
   const shopDirectoryKey=(viewer?.condominium_id??'')+'|'+query.trim();
   useEffect(()=>{
     if(view==='categories'&&viewer?.status==='approved'){
@@ -874,6 +921,7 @@ export default function Page(){
         setAuthMode('login');setAuthForm(s=>({...s,password:''}));notify(result.message);
       } else {
         await api('auth/login',{method:'POST',body:payload({email:authForm.email,password:authForm.password})});
+        setAuthForm(s=>({...s,password:''}));
         advanceSessionGeneration();
         const response=await api<{viewer:Viewer}>('me');setViewer(response.viewer);
         const u=response.viewer;
@@ -892,18 +940,14 @@ export default function Page(){
         method:'DELETE',body:payload({confirmation:'EXCLUIR',password:deletePassword||undefined})
       });
       advanceSessionGeneration();
-      try{window.localStorage.removeItem('condovery_cart');}catch{}
-      setCart([]);setViewer(null);setGoogleSignup(null);setHome(emptyHome);
-      setOrders([]);setOrdersCursor(null);setSellerOrders([]);setSellerOrdersCursor(null);setMyShop(null);setMyProducts([]);
-      setFavoriteIds([]);setFavoriteProducts([]);
-      setShowDeleteAccount(false);setDeleteConfirmation('');setDeletePassword('');
-      setAuthMode('login');go('home');notify(result.message);
+      clearSessionState();
+      go('home');notify(result.message);
     }catch(e){fail(e);}finally{setBusy(false);}
   }
   async function logout(){
     advanceSessionGeneration();
     try{await api('auth/logout',{method:'POST'});}catch{}
-    setViewer(null);setGoogleSignup(null);setHome(emptyHome);setFavoriteIds([]);setFavoriteProducts([]);setFavoriteShopIds([]);setFavoriteShops([]);setCart([]);setPendingAttempt(null);setMyShop(null);setOrders([]);setOrdersCursor(null);setSellerOrders([]);setSellerOrdersCursor(null);go('home');
+    clearSessionState();go('home');
   }
   async function openShop(id:string){
     setBusy(true);
@@ -1035,7 +1079,7 @@ export default function Page(){
     };
   }
   async function checkout(confirmed=false){
-    if(!cart.length||busy||checkoutInFlight.current)return;
+    if((!cart.length&&!pendingAttempt)||busy||checkoutInFlight.current)return;
     if(!viewer){setError('Faça login para concluir o pedido.');return;}
     const storageKey=checkoutAttemptStorageKey(viewer.id,viewer.condominium_id);
     // Never create another key if a previous POST may have committed.
@@ -1115,8 +1159,9 @@ export default function Page(){
     }catch(e){fail(e);}finally{setBusy(false);}
   }
   async function saveShop(e:React.FormEvent){
+    e.preventDefault();
     if(myShop&&shopForm.payment_methods.length===0){setError('Habilite pelo menos uma forma de pagamento.');return;}
-    e.preventDefault();setBusy(true);
+    setBusy(true);
     try{
       if(!myShop){
         await api('shops/mine',{method:'POST',body:payload({name:shopForm.name,description:shopForm.description,whatsapp:shopForm.whatsapp,accept_guidelines:acceptedGuidelines})});
@@ -1265,6 +1310,7 @@ export default function Page(){
     setBusy(true);
     try{
       await api('admin/products/'+id+'/unblock',{method:'PATCH'});
+      setReportRevision(v=>v+1);
       await loadAdmin();notify('Produto desbloqueado. Continua oculto até o vendedor republicar.');
     }catch(e){fail(e);}finally{setBusy(false);}
   }
@@ -1408,7 +1454,7 @@ export default function Page(){
                 type="button" disabled={busy||tenant.id===viewer.condominium_id}
                 onClick={()=>switchTenant(tenant.id)}
                 style={{display:'flex',gap:12,alignItems:'center',width:'100%',padding:'12px',textAlign:'left',border:0,borderRadius:9,background:tenant.id===viewer.condominium_id?'#eee':'transparent',color:'#111',cursor:tenant.id===viewer.condominium_id?'default':'pointer'}}>
-                <Building2 size={17}/><span style={{flex:1,minWidth:0}}><strong style={{display:'block'}}>{tenant.name}</strong><small>{tenant.residents} moradores · {tenant.shops} lojas</small></span>
+                <Building2 size={17}/><span style={{flex:1,minWidth:0}}><strong style={{display:'block'}}>{tenant.name}</strong>{typeof tenant.residents==='number'&&typeof tenant.shops==='number'&&<small>{tenant.residents} moradores · {tenant.shops} lojas</small>}</span>
                 {tenant.id===viewer.condominium_id&&<Check size={17}/>}
               </button>)}
           </div>
@@ -1567,7 +1613,7 @@ export default function Page(){
         </>}
         {!selectedShop.shop.is_open&&<p className="shop-closed-notice" role="status">Loja fechada. Os produtos estão disponíveis para consulta, mas as compras estão temporariamente suspensas.</p>}
         <SectionHeader title="Produtos da loja"/>
-        <div className="product-grid">{selectedShop.products.map(p=><ProductCard key={p.id} p={{...p,shop_name:selectedShop.shop.name}} onClick={()=>openProduct({...p,shop_name:selectedShop.shop.name})} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite}/>)}</div>
+        <div className="product-grid">{selectedShop.products.map(p=><ProductCard key={p.id} p={{...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open}} onClick={()=>openProduct({...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open})} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite}/>)}</div>
         {!selectedShop.products.length&&<Empty title="Loja sem produtos no momento" subtitle="Em breve, novidades por aqui."/>}
         <section className="shop-reviews-section">
           <div className="section-heading"><h2>Avaliações dos moradores</h2></div>
@@ -1648,7 +1694,16 @@ export default function Page(){
 
       {view==='cart'&&<>
         <div className="page-title"><h1>Meu carrinho</h1><p>Escolha a entrega e finalize diretamente com o vendedor pelo WhatsApp.</p></div>
-        {!cart.length?<Empty title="Seu carrinho está vazio" subtitle="Adicione produtos de uma loja para começar." action="Explorar produtos" onAction={()=>go('categories')}/>:
+        {!cart.length&&pendingAttempt?<div className="white-panel price-changed" role="status" style={{maxWidth:560}}>
+          <strong>Envio anterior sem confirmação</strong>
+          <p>A solicitação anterior pode já ter sido registrada. Retome exatamente a mesma tentativa para consultar o resultado, sem criar outro pedido.</p>
+          <div className="inline-actions" style={{marginTop:12}}>
+            <button type="button" className="primary-button" disabled={busy} onClick={()=>checkout()}>
+              {busy?'Conferindo pedido...':'Retomar envio do pedido'}<ArrowRight size={18}/>
+            </button>
+            <button type="button" className="outline-button" onClick={()=>go('orders')}>Ver meus pedidos</button>
+          </div>
+        </div>:!cart.length?<Empty title="Seu carrinho está vazio" subtitle="Adicione produtos de uma loja para começar." action="Explorar produtos" onAction={()=>go('categories')}/>:
         <div className={"checkout-layout"+(cartShop?.is_open===false?" is-shop-closed":"")}><section className="checkout-main"><fieldset disabled={!!pendingAttempt} style={{border:0,padding:0,margin:0,minWidth:0}}>
           {cartShop?.is_open===false&&<div className="shop-closed-notice" role="status">Loja fechada. Não é possível concluir este pedido agora. Você pode remover os itens do carrinho.</div>}
           {!cartShop&&<div className="shop-closed-notice" role="status">{cartShopLookup?.error||'Carregando informações da loja...'} {cartShopLookup?.error&&<button className="outline-button" onClick={()=>setCartShopRetry(n=>n+1)}>Tentar novamente</button>}</div>}
@@ -2258,7 +2313,7 @@ export default function Page(){
       {view==='admin'&&viewer.role==='admin'&&<><button className="back-link" onClick={()=>go('account')}><ArrowLeft size={18}/> Minha conta</button><div className="page-title"><h1>Administração do condomínio</h1><p>Gerencie moradores, lojas e categorias da sua comunidade.</p></div>
         {adminData?<><nav className="management-tabs" aria-label="Seções da administração">{([['overview','Resumo'],['residents','Moradores'],['shops','Lojas'],['fairs','Feiras'],['categories','Categorias'],['settings','Configurações'],['reports','Denúncias']] as const).map(([key,label])=><button type="button" key={key} className={adminTab===key?'selected':''} onClick={()=>setAdminTab(key)}>{label}{key==='reports'&&reports.filter(r=>r.status==='open').length>0?' ('+reports.filter(r=>r.status==='open').length+')':''}</button>)}</nav>
         {adminTab==='overview'&&<div className="admin-stats"><div><strong>{adminData.stats.residents}</strong><span>Moradores ativos</span></div><div><strong>{adminData.stats.shops}</strong><span>Lojas ativas</span></div><div><strong>{adminData.stats.orders}</strong><span>Pedidos criados</span></div></div>}
-        {adminTab==='settings'&&<PushComposer/>}
+        {adminTab==='settings'&&<PushComposer key={viewer.condominium_id}/>}
         {adminTab==='fairs'&&<AdminFairs condominiumId={viewer.condominium_id}/>}
         {adminTab==='residents'&&<AdminDirectory key={viewer.condominium_id+'-'+adminData.towers.join('|')} kind="users" condominiumId={viewer.condominium_id} towers={adminData.towers}
           onChanged={()=>{void loadAdmin().catch(fail);void loadHome().catch(fail);}}/>}
@@ -2323,11 +2378,11 @@ export default function Page(){
                 <strong>{r.target_type==='shop'?'Loja':'Produto'}: {r.target_name??'Indisponível'}</strong>
                 <small>{r.reason==='image'?'Imagem imprópria':r.reason==='language'?'Linguagem ofensiva':r.reason==='inappropriate'?'Conteúdo inadequado':'Outro motivo'}</small>
                 {r.details&&<p>{r.details}</p>}
-                <div className="moderation-actions">
+                {r.status==='open'&&<div className="moderation-actions">
                   <button className="outline-button" disabled={busy} onClick={()=>resolveReport(r.id,'dismiss')}>Dispensar</button>
                   {r.target_type==='product'&&<button className="outline-button" disabled={busy} onClick={()=>resolveReport(r.id,'hide_product')}>Ocultar produto</button>}
                   <button className="danger-text" disabled={busy} onClick={()=>resolveReport(r.id,'suspend_shop')}>Suspender loja</button>
-                </div>
+                </div>}
               </article>)}
             </div>}
           {reportPages>1&&<div className="inline-actions"><button type="button" className="outline-button" disabled={reportPage===0} onClick={()=>setReportPage(p=>p-1)}>Anterior</button><span>{reportPage+1} / {reportPages}</span><button type="button" className="outline-button" disabled={reportPage>=reportPages-1} onClick={()=>setReportPage(p=>p+1)}>Próxima</button></div>}

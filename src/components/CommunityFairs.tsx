@@ -3,6 +3,7 @@ import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from 'reac
 import {ArrowRight,CalendarDays,Check,Gift,ImagePlus,Plus,Store,X} from 'lucide-react';
 import {prepareMarketplaceImage} from '@/lib/prepare-marketplace-image';
 import {ImageCropper} from '@/components/ImageCropper';
+import {apiFetch} from '@/lib/session-expiry';
 
 type Fair={id:string;title:string;description:string;cover_image_url:string|null;starts_at:string;ends_at:string;published?:boolean};
 type FairProduct={id:string;shop_id:string;shop_name:string;category_id:string;name:string;description:string;price_cents:number;promo_price_cents:number|null;image_url:string|null;stock:number|null;visibility:'available'|'unavailable'|'hidden';lead_time?:string;is_featured?:boolean;is_open?:boolean};
@@ -12,7 +13,7 @@ const dateLabel=(value:string)=>new Date(value).toLocaleString('pt-BR',{dateStyl
 const localDateTime=(value:string)=>{const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
 const money=(n:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n/100);
 async function api<T>(path:string,init?:RequestInit):Promise<T>{
- const r=await fetch('/api/'+path,{cache:'no-store',credentials:'same-origin',...init,headers:{'Content-Type':'application/json',...init?.headers}});
+ const r=await apiFetch('/api/'+path,{cache:'no-store',...init,headers:{'Content-Type':'application/json',...init?.headers}});
  const data=await r.json().catch(()=>({}));
  if(!r.ok)throw Error(data.error||'Não foi possível concluir a operação.');
  return data as T;
@@ -130,7 +131,7 @@ export function AdminFairs({condominiumId}:{condominiumId:string}){
  }
  async function upload(file:File){setUploading(true);setError('');
    try{const optimized=await prepareMarketplaceImage(file,10);const body=new FormData();body.append('file',optimized);
-     const res=await fetch('/api/media/fair',{method:'POST',body,credentials:'same-origin'});
+     const res=await apiFetch('/api/media/fair',{method:'POST',body});
      const data=await res.json();if(!res.ok)throw Error(data.error||'Falha no envio da capa.');
      updateForm('cover_image_url',data.url);
    }catch(e){setError(e instanceof Error?e.message:'Falha no envio.');}finally{setUploading(false);}

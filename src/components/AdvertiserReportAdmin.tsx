@@ -2,6 +2,7 @@
 import {useCallback,useEffect,useState} from 'react';
 import {ArrowLeft,Copy,Link2,ShieldCheck,Trash2} from 'lucide-react';
 import {AdvertiserReportView} from './AdvertiserReportView';
+import {apiFetch} from '@/lib/session-expiry';
 
 type Share={id:string;created_at:string;expires_at:string;revoked_at:string|null};
 const labelDate=(s:string)=>new Date(s).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'});
@@ -14,7 +15,7 @@ export function AdvertiserReportAdmin({campaignId,onBack}:{campaignId:string;onB
   const [message,setMessage]=useState('');
   const base='/api/platform/ads/'+campaignId+'/report/shares';
   const reload=useCallback(async()=>{
-    const res=await fetch(base,{credentials:'same-origin',cache:'no-store'});
+    const res=await apiFetch(base,{cache:'no-store'});
     const data=await res.json();
     if(!res.ok)throw Error(data.error||'Não foi possível carregar links.');
     setShares(data.shares);
@@ -23,7 +24,7 @@ export function AdvertiserReportAdmin({campaignId,onBack}:{campaignId:string;onB
   async function create(){
     setBusy(true);setError('');setMessage('');
     try{
-      const res=await fetch(base,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({days})});
+      const res=await apiFetch(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({days})});
       const data=await res.json();
       if(!res.ok)throw Error(data.error||'Falha ao criar link.');
       const url=new URL('/relatorio/ads/'+data.token,window.location.origin).toString();
@@ -36,7 +37,7 @@ export function AdvertiserReportAdmin({campaignId,onBack}:{campaignId:string;onB
     if(!window.confirm('Revogar este link? O anunciante perderá o acesso imediatamente.'))return;
     setBusy(true);setError('');setMessage('');
     try{
-      const res=await fetch(base+'/'+id,{method:'DELETE',credentials:'same-origin'});
+      const res=await apiFetch(base+'/'+id,{method:'DELETE'});
       const data=await res.json();
       if(!res.ok)throw Error(data.error||'Não foi possível revogar o link.');
       setNewUrl('');setMessage('Acesso ao relatório revogado.');await reload();

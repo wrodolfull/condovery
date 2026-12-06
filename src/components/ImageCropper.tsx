@@ -80,7 +80,10 @@ export function ImageCropper({file,kind,onCancel,onApply}:{
         result=>result?resolve(result):reject(new Error('Não foi possível salvar o enquadramento.')),
         'image/webp',0.85
       ));
-      onApply(new File([blob],'elevadoor-'+kind+'.webp',{type:'image/webp'}));
+      if(blob.size>4_000_000)throw new Error('A imagem recortada excede o limite permitido.');
+      const mime=['image/webp','image/png','image/jpeg'].includes(blob.type)?blob.type:'image/webp';
+      const ext=mime==='image/png'?'png':mime==='image/jpeg'?'jpg':'webp';
+      onApply(new File([blob],'elevadoor-'+kind+'.'+ext,{type:mime}));
     }catch(caught){setError(caught instanceof Error?caught.message:'Falha ao preparar a imagem.');}
     finally{setSaving(false);}
   }
