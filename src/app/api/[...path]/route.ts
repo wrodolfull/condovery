@@ -148,16 +148,20 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
   const mobile=await handleMobileAuth(req,method,path,requestedTenant?.id);
   if(mobile)return mobile;
   if(path==='public/condominium'&&method==='POST'){
-    const input=z.object({invite:z.string().min(10).max(150)}).parse(await body(req));
+    const input=z.object({invite:z.string().trim().min(10).max(150)}).parse(await body(req));
     const invite=input.invite;
     if(invite.length<10)bad('Informe um convite válido.');
     await limitAuthentication(req,'invitation',invite);
-    const result=await query(
-      'SELECT name,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true',
-      [inviteHash(invite)]
-    );
+    const result=requestedTenant
+      ? await query(
+          'SELECT name,towers FROM condominiums WHERE invite_code_hash=$1 AND id=$2 AND is_active=true',
+          [inviteHash(invite),requestedTenant.id]
+        )
+      : await query(
+          'SELECT name,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true',
+          [inviteHash(invite)]
+        );
     if(!result.rowCount)bad('Código de convite inválido.',404);
-    if(requestedTenant){const match=await query('SELECT id FROM condominiums WHERE invite_code_hash=$1 AND id=$2',[inviteHash(invite),requestedTenant.id]);if(!match.rowCount)bad('Código não pertence a este condomínio.',403);}
     return out({name:result.rows[0].name,towers:result.rows[0].towers});
   }
   if(path==='auth/providers'&&method==='GET')return out({google:googleConfigured(),email:emailConfigured(),passwordRecovery:recoveryConfigured()});
@@ -195,18 +199,27 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     const email=identity.email.trim().toLowerCase();
     // Existing email/password residents may also use a verified Google identity.
     const matched=await query(
-      'SELECT id,supabase_auth_user_id FROM users WHERE supabase_auth_user_id=$1 OR email=$2 LIMIT 1',
+      'SELECT u.id,u.supabase_auth_user_id,u.status,u.condominium_id,c.is_active AS condo_active '+
+      'FROM users u JOIN condominiums c ON c.id=u.condominium_id '+
+      'WHERE u.supabase_auth_user_id=$1 OR u.email=$2 LIMIT 1',
       [identity.id,email]
     );
     if(matched.rowCount){
-      if(matched.rows[0].supabase_auth_user_id&&matched.rows[0].supabase_auth_user_id!==identity.id){
+      const member=matched.rows[0];
+      if(member.supabase_auth_user_id&&member.supabase_auth_user_id!==identity.id){
         return oauthRedirect(req,'google_account_conflict');
       }
+      if(member.status!=='approved'||!member.condo_active){
+        return oauthRedirect(req,'account_unavailable');
+      }
+      if(requestedTenant&&member.condominium_id!==requestedTenant.id){
+        return oauthRedirect(req,'wrong_condominium');
+      }
       await query('UPDATE users SET supabase_auth_user_id=$1,google_auth_user_id=$1 WHERE id=$2 AND (supabase_auth_user_id IS NULL OR supabase_auth_user_id=$1)',
-        [identity.id,matched.rows[0].id]);
+        [identity.id,member.id]);
       const token=randomToken();
       await query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '14 days')",
-        [tokenHash(token),matched.rows[0].id]);
+        [tokenHash(token),member.id]);
       const res=oauthRedirect(req);
       issueSession(res,token);
       res.cookies.set(oauthCookie('condovery_google_signup','',0));
@@ -238,12 +251,16 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       const linked=await tx.query('SELECT id FROM users WHERE email=$1 OR google_auth_user_id=$2',
         [waiting.rows[0].email,waiting.rows[0].google_auth_user_id]);
       if(linked.rowCount)bad('E-mail já cadastrado. Entre com o Google novamente.',409);
-      const condo=await tx.query(
-        'SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true',
-        [inviteHash(b.invite)]
-      );
+      const condo=requestedTenant
+        ? await tx.query(
+            'SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND id=$2 AND is_active=true',
+            [inviteHash(b.invite),requestedTenant.id]
+          )
+        : await tx.query(
+            'SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true',
+            [inviteHash(b.invite)]
+          );
       if(!condo.rowCount)bad('Convite inválido.');
-      if(requestedTenant&&condo.rows[0].id!==requestedTenant.id)bad('Convite de outro condomínio.',403);
       if(!Array.isArray(condo.rows[0].towers)||!condo.rows[0].towers.includes(b.tower))bad('Torre inválida.');
       const created=await tx.query(
         "INSERT INTO users(condominium_id,name,email,phone,password_hash,google_auth_user_id,supabase_auth_user_id,tower,apartment,status) VALUES($1,$2,$3,$4,NULL,$5,$5,$6,$7,'approved') RETURNING id",
@@ -324,12 +341,16 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     const deleting=await query('SELECT 1 FROM account_deletion_jobs WHERE email_hash=$1 AND finished_at IS NULL',
       [reRegHash]);
     if(deleting.rowCount)bad('A exclusão anterior deste e-mail ainda está em processamento.',409);
-    const condo=await query(
-      "SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true",
-      [inviteHash(b.invite)]
-    );
+    const condo=requestedTenant
+      ? await query(
+          "SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND id=$2 AND is_active=true",
+          [inviteHash(b.invite),requestedTenant.id]
+        )
+      : await query(
+          "SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true",
+          [inviteHash(b.invite)]
+        );
     if(!condo.rowCount)bad('Código de convite inválido.');
-    if(requestedTenant&&condo.rows[0].id!==requestedTenant.id)bad('Código de outro condomínio.',403);
     if(!Array.isArray(condo.rows[0].towers)||!condo.rows[0].towers.includes(b.tower))bad('Torre inválida.');
     const exists=await query('SELECT id FROM users WHERE email=$1',[b.email]);
     if(exists.rowCount)bad('E-mail já cadastrado. Faça login ou recupere a senha.',409);
@@ -355,6 +376,7 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       );
     }catch(e:unknown){
       if((e as {code?:string}).code==='23505')bad('E-mail já cadastrado.',409);
+      if(storageConfigured())await storageAdmin().auth.admin.deleteUser(authUser!.id).catch(()=>{});
       throw e;
     }
     return out({
@@ -414,9 +436,10 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       if(!avatar.rowCount)bad('Escolha uma foto enviada no seu perfil.',403);
     }
     if(!u.towers.includes(b.tower))bad('Torre inválida.');
+    const updateAvatar=b.avatar_image!==undefined;
     await query(
-      "UPDATE users SET name=$1,phone=$2,tower=$3,apartment=$4,avatar_image=COALESCE($7,avatar_image) WHERE id=$5 AND condominium_id=$6",
-      [b.name,b.phone,b.tower,b.apartment,u.id,u.condominium_id,b.avatar_image??null]
+      "UPDATE users SET name=$1,phone=$2,tower=$3,apartment=$4,avatar_image=CASE WHEN $7 THEN $8 ELSE avatar_image END WHERE id=$5 AND condominium_id=$6",
+      [b.name,b.phone,b.tower,b.apartment,u.id,u.condominium_id,updateAvatar,b.avatar_image??null]
     );
     return out({ok:true});
   }
@@ -440,6 +463,7 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     if(currentIdentity.identities?.some(item=>item.provider==='email')){
       const currentPassword=input.password;
       if(!currentPassword)throw new ApiError(400,'Informe sua senha atual para confirmar a exclusão.');
+      await limitAuthentication(req,'login',email);
       const verified=await passwordAuthClient().auth.signInWithPassword({email,password:currentPassword});
       if(verified.error||verified.data.user?.id!==authId)bad('Senha incorreta. Conta não excluída.',401);
     }else{
@@ -469,9 +493,17 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       const stores=await tx.query('SELECT id FROM shops WHERE owner_id=$1 AND condominium_id=$2 FOR UPDATE',
         [u.id,u.condominium_id]);
       const shopIds=stores.rows.map(row=>row.id as string);
+      const giveawayPrefix=u.condominium_id+'/giveaways/'+u.id+'/%';
+      const giveawayMediaIds=await tx.query<{media_id:string}>(
+        "SELECT DISTINCT substring(image_url from '^/api/media/([0-9a-f-]{36})$')::uuid AS media_id "+
+        "FROM giveaway_items WHERE user_id=$1 AND condominium_id=$2 AND image_url ~ '^/api/media/[0-9a-f-]{36}$'",
+        [u.id,u.condominium_id]
+      );
+      const gMediaIds=giveawayMediaIds.rows.map(row=>row.media_id);
       const media=await tx.query(
-        'SELECT storage_key FROM media_assets WHERE user_id=$1 OR shop_id=ANY($2::uuid[])',
-        [u.id,shopIds]
+        "SELECT storage_key FROM media_assets WHERE user_id=$1 OR shop_id=ANY($2::uuid[]) "+
+        "OR (condominium_id=$3 AND shop_id IS NULL AND user_id IS NULL AND (storage_key LIKE $4 OR id=ANY($5::uuid[])))",
+        [u.id,shopIds,u.condominium_id,giveawayPrefix,gMediaIds]
       );
       const keys=[...new Set(media.rows.map(row=>row.storage_key).filter(
         (v):v is string=>typeof v==='string'&&v.length>0
@@ -482,7 +514,9 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       );
       await tx.query('DELETE FROM push_notifications WHERE user_id=$1',[u.id]);
       await tx.query('DELETE FROM push_preferences WHERE user_id=$1',[u.id]);
-      await tx.query('DELETE FROM shop_push_subscriptions WHERE user_id=$1',[u.id]);
+      await tx.query('DELETE FROM shop_push_subscriptions WHERE user_id=$1 OR shop_id=ANY($2::uuid[])',[u.id,shopIds]);
+      await tx.query('DELETE FROM discovery_delivery_history WHERE user_id=$1',[u.id]);
+      await tx.query('DELETE FROM giveaway_items WHERE user_id=$1 AND condominium_id=$2',[u.id,u.condominium_id]);
       // Review texts, favorites, reports and image objects are no longer needed.
       await tx.query('DELETE FROM shop_reviews WHERE buyer_id=$1 OR shop_id=ANY($2::uuid[])',
         [u.id,shopIds]);
@@ -492,8 +526,12 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
         [u.id,shopIds]);
       await tx.query('DELETE FROM favorites WHERE user_id=$1 OR product_id IN '+
         '(SELECT id FROM products WHERE shop_id=ANY($2::uuid[]))',[u.id,shopIds]);
-      await tx.query('DELETE FROM media_assets WHERE user_id=$1 OR shop_id=ANY($2::uuid[])',
-        [u.id,shopIds]);
+      await tx.query('DELETE FROM shop_favorites WHERE user_id=$1 OR shop_id=ANY($2::uuid[])',[u.id,shopIds]);
+      await tx.query(
+        "DELETE FROM media_assets WHERE user_id=$1 OR shop_id=ANY($2::uuid[]) "+
+        "OR (condominium_id=$3 AND shop_id IS NULL AND user_id IS NULL AND (storage_key LIKE $4 OR id=ANY($5::uuid[])))",
+        [u.id,shopIds,u.condominium_id,giveawayPrefix,gMediaIds]
+      );
       // Historical orders/line-item monetary snapshots are retained without free-text PII.
       await tx.query(
         "UPDATE orders SET note='',delivery_instructions='[]'::jsonb,delivery_window='',delivery_day=NULL "+
@@ -623,8 +661,20 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     if(path==='giveaways'&&method==='POST'){
       approved(u);
       const b=z.object({title:z.string().trim().min(3).max(120),description:z.string().trim().max(600),image_url:z.union([z.literal(''),z.string().regex(/^\/api\/media\/[0-9a-f-]{36}$/i)]).default(''),contact_whatsapp:z.string().trim().max(20).default('')}).parse(await body(req));
-      if(b.contact_whatsapp&&!/^\+?[0-9 ()-]{10,20}$/.test(b.contact_whatsapp))bad('Informe um WhatsApp válido ou deixe o campo vazio.');
-      const result=await query("INSERT INTO giveaway_items(condominium_id,user_id,title,description,image_url,contact_whatsapp) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",[u.condominium_id,u.id,b.title,b.description,b.image_url||null,b.contact_whatsapp.replace(/\D/g,'')||null]);
+      if(b.image_url){
+        const mediaId=b.image_url.slice('/api/media/'.length);
+        const owned=await query(
+          "SELECT 1 FROM media_assets WHERE id=$1 AND condominium_id=$2 AND shop_id IS NULL AND user_id IS NULL AND (storage_key IS NULL OR storage_key LIKE ($2::text || '/giveaways/' || $3::text || '/%'))",
+          [mediaId,u.condominium_id,u.id]
+        );
+        if(!owned.rowCount)bad('Utilize uma foto enviada por você no Desapego.',403);
+      }
+      let contact:string|null=null;
+      if(b.contact_whatsapp){
+        if(!/^\+?[0-9 ()-]{10,20}$/.test(b.contact_whatsapp))bad('Informe um WhatsApp válido ou deixe o campo vazio.');
+        try{contact=normalizeWhatsApp(b.contact_whatsapp);}catch{bad('Informe um WhatsApp válido ou deixe o campo vazio.');}
+      }
+      const result=await query("INSERT INTO giveaway_items(condominium_id,user_id,title,description,image_url,contact_whatsapp) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",[u.condominium_id,u.id,b.title,b.description,b.image_url||null,contact]);
       return out({id:result.rows[0].id},201);
     }
     if(path.startsWith('giveaways/')&&method==='PUT'){
@@ -636,10 +686,22 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
         contact_whatsapp:z.string().trim().max(20).default(''),
         image_url:z.union([z.literal(''),z.string().regex(/^\/api\/media\/[0-9a-f-]{36}$/i)])
       }).parse(await body(req));
-      if(b.contact_whatsapp&&!/^\+?[0-9 ()-]{10,20}$/.test(b.contact_whatsapp))bad('Informe um WhatsApp válido ou deixe o campo vazio.');
+      if(b.image_url){
+        const mediaId=b.image_url.slice('/api/media/'.length);
+        const owned=await query(
+          "SELECT 1 FROM media_assets WHERE id=$1 AND condominium_id=$2 AND shop_id IS NULL AND user_id IS NULL AND (storage_key IS NULL OR storage_key LIKE ($2::text || '/giveaways/' || $3::text || '/%'))",
+          [mediaId,u.condominium_id,u.id]
+        );
+        if(!owned.rowCount)bad('Utilize uma foto enviada por você no Desapego.',403);
+      }
+      let contact:string|null=null;
+      if(b.contact_whatsapp){
+        if(!/^\+?[0-9 ()-]{10,20}$/.test(b.contact_whatsapp))bad('Informe um WhatsApp válido ou deixe o campo vazio.');
+        try{contact=normalizeWhatsApp(b.contact_whatsapp);}catch{bad('Informe um WhatsApp válido ou deixe o campo vazio.');}
+      }
       const result=await query(
         "UPDATE giveaway_items SET title=$1,description=$2,contact_whatsapp=$3,image_url=$4,updated_at=now() WHERE id=$5 AND user_id=$6 AND condominium_id=$7 AND status<>'donated' RETURNING id",
-        [b.title,b.description,b.contact_whatsapp.replace(/\D/g,'')||null,b.image_url||null,id,u.id,u.condominium_id]
+        [b.title,b.description,contact,b.image_url||null,id,u.id,u.condominium_id]
       );
       if(!result.rowCount)bad('Anúncio não encontrado ou já doado.',404);
       return out({ok:true});
@@ -813,6 +875,8 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
         await tx.query(
           "DELETE FROM favorites WHERE product_id IN (SELECT id FROM products WHERE shop_id=$1)",[shopId]
         );
+        await tx.query('DELETE FROM shop_favorites WHERE shop_id=$1',[shopId]);
+        await tx.query('DELETE FROM shop_push_subscriptions WHERE shop_id=$1',[shopId]);
         await tx.query('DELETE FROM shop_reviews WHERE shop_id=$1',[shopId]);
         await tx.query(
           "DELETE FROM content_reports WHERE (target_type='shop' AND target_id=$1) OR "+
@@ -843,7 +907,7 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     if(method==='POST'){
       const b=z.object({name:z.string().trim().min(3).max(75),description:z.string().max(500).optional(),whatsapp:z.string().min(10).max(20),accept_guidelines:z.literal(true)}).parse(await body(req));
       if(violatesCommunityLanguage(b.name,b.description))bad('Revise o texto: linguagem imprópria não é permitida.');
-      normalizeWhatsApp(b.whatsapp);
+      try{normalizeWhatsApp(b.whatsapp);}catch(e){bad(e instanceof Error?e.message:'WhatsApp inválido.');}
       const existing=await query("SELECT id FROM shops WHERE owner_id=$1 AND status<>'deleted'",[u.id]);
       if(existing.rowCount)bad('Você já possui uma loja.',409);
       const base=slugifyShopName(b.name);
@@ -866,7 +930,7 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
         whatsapp:z.string().min(10).max(20),logo_image:z.string().nullable().optional(),is_open:z.boolean(),delivery_enabled:z.boolean(),
         pickup_enabled:z.boolean(),delivery_fee_cents:z.number().int().min(0).max(1_000_000).default(0),lead_time:z.string().max(100),pickup_instructions:z.string().max(250),
         cover_image:z.string().nullable().optional(),payment_methods:paymentMethodsSchema}).parse(await body(req));
-      normalizeWhatsApp(b.whatsapp);
+      try{normalizeWhatsApp(b.whatsapp);}catch(e){bad(e instanceof Error?e.message:'WhatsApp inválido.');}
       if(violatesCommunityLanguage(b.name,b.description,b.pickup_instructions))bad('Revise o texto: linguagem imprópria não é permitida.');
       if(!b.delivery_enabled&&!b.pickup_enabled)bad('Habilite entrega ou retirada.');
       const cover=await shopImagePath(b.cover_image,u.condominium_id,shop.id);
@@ -1077,7 +1141,10 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       "SELECT o.*,EXISTS (SELECT 1 FROM shop_reviews rv WHERE rv.order_id=o.id AND rv.condominium_id=o.condominium_id) AS has_review,"+
       " (s.owner_id=o.buyer_id) AS is_own_shop,"+
       " (o.status='completed' AND o.buyer_id=$2 AND o.buyer_id<>s.owner_id AND s.status='approved' AND NOT EXISTS (SELECT 1 FROM shop_reviews r WHERE r.order_id=o.id AND r.condominium_id=o.condominium_id)) AS can_review,"+
-      " s.name AS shop_name,bu.name AS buyer_name,bu.tower,bu.apartment,bu.phone AS buyer_phone,"+
+      " s.name AS shop_name,bu.name AS buyer_name,"+
+      " CASE WHEN o.fulfillment='delivery' THEN bu.tower ELSE NULL END AS tower,"+
+      " CASE WHEN o.fulfillment='delivery' THEN bu.apartment ELSE NULL END AS apartment,"+
+      " CASE WHEN o.status IN ('awaiting_confirmation','confirmed') OR o.buyer_id=$2 THEN bu.phone ELSE NULL END AS buyer_phone,"+
       " COALESCE(json_agg(json_build_object('name',i.name_snapshot,'quantity',i.quantity,'unit_price_cents',i.unit_price_cents,'note',i.note,'options',i.options)) FILTER (WHERE i.id IS NOT NULL),'[]'::json) AS items "+
       "FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users bu ON bu.id=o.buyer_id "+
       "LEFT JOIN order_items i ON i.order_id=o.id "+
@@ -1233,7 +1300,10 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       "SELECT o.*,EXISTS (SELECT 1 FROM shop_reviews rv WHERE rv.order_id=o.id AND rv.condominium_id=o.condominium_id) AS has_review,"+
       " (s.owner_id=o.buyer_id) AS is_own_shop,"+
       " (o.status='completed' AND o.buyer_id<>s.owner_id AND s.status='approved' AND NOT EXISTS (SELECT 1 FROM shop_reviews r WHERE r.order_id=o.id AND r.condominium_id=o.condominium_id)) AS can_review,"+
-      " s.name AS shop_name,bu.name AS buyer_name,bu.tower,bu.apartment,bu.phone AS buyer_phone,"+
+      " s.name AS shop_name,bu.name AS buyer_name,"+
+      " CASE WHEN o.fulfillment='delivery' THEN bu.tower ELSE NULL END AS tower,"+
+      " CASE WHEN o.fulfillment='delivery' THEN bu.apartment ELSE NULL END AS apartment,"+
+      " CASE WHEN o.status IN ('awaiting_confirmation','confirmed') OR NOT "+String(seller)+" THEN bu.phone ELSE NULL END AS buyer_phone,"+
       " COALESCE(json_agg(json_build_object('name',i.name_snapshot,'quantity',i.quantity,'unit_price_cents',i.unit_price_cents,'note',i.note,'options',i.options)) FILTER (WHERE i.id IS NOT NULL),'[]'::json) AS items "+
       "FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users bu ON bu.id=o.buyer_id "+
       "LEFT JOIN order_items i ON i.order_id=o.id WHERE o.condominium_id=$1 AND "+
@@ -1250,6 +1320,8 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     const b=z.object({status:z.enum(['confirmed','completed','cancelled'])}).parse(await body(req));
     const sh=await shopOwned(u,true);
     const updated=await transaction(async tx=>{
+      // Acquire shop lock first to match POST /api/orders and PATCH /api/products/:id lock ordering.
+      await tx.query('SELECT id FROM shops WHERE id=$1 AND condominium_id=$2 FOR UPDATE',[sh.id,u.condominium_id]);
       const r=await tx.query('SELECT * FROM orders WHERE id=$1 AND condominium_id=$2 AND shop_id=$3 FOR UPDATE',[parts[1],u.condominium_id,sh.id]);
       if(!r.rowCount)bad('Pedido não encontrado.',404);
       const order=r.rows[0];

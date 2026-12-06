@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {BarChart3,RefreshCw} from 'lucide-react';
+import {apiFetch} from '@/lib/session-expiry';
 
 type Summary={orders_total:number;awaiting:number;confirmed:number;completed:number;cancelled:number;completed_cents:string;average_cents:string};
 type ProductResult={product_id:string;name:string;units:number;orders:number;amount_cents:string};
@@ -15,7 +16,7 @@ export function SellerInsights({condominiumId}:{condominiumId:string}){
   const [revision,setRevision]=useState(0);
   useEffect(()=>{
     let active=true;setLoading(true);setError('');setData(null);
-    fetch('/api/seller/insights?days='+days,{credentials:'same-origin',cache:'no-store'})
+    apiFetch('/api/seller/insights?days='+days,{cache:'no-store'})
       .then(async res=>{const body=await res.json();if(!res.ok)throw Error(body.error||'Não foi possível carregar os indicadores.');return body as Insights;})
       .then(result=>{if(active)setData(result);})
       .catch(e=>{if(active)setError(e instanceof Error?e.message:'Falha ao carregar.');})

@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {ApiError} from '@/lib/api-error';
 import {advertiserReport,campaignFromShare,reportRange} from '@/server/advertiser-report';
 
 export const runtime='nodejs';
@@ -12,7 +13,8 @@ export async function GET(req:NextRequest,{params}:{params:Promise<{token:string
     return NextResponse.json(report,{headers:{
       'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'
     }});
-  }catch{
+  }catch(error){
+    if(error instanceof ApiError)return NextResponse.json({error:error.message},{status:error.status,headers:{'Cache-Control':'no-store'}});
     return NextResponse.json({error:'Não foi possível carregar o relatório.'},{status:500,headers:{'Cache-Control':'no-store'}});
   }
 }

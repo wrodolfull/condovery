@@ -21,7 +21,10 @@ function approved(u:Viewer){if(u.status!=='approved')bad('Conta indisponível.',
 async function verifyCover(cover:string,tenant:string){
   if(!cover)return;
   const id=cover.split('/').pop();
-  const r=await query('SELECT id FROM media_assets WHERE id=$1 AND condominium_id=$2 AND shop_id IS NULL AND user_id IS NULL',[id,tenant]);
+  const r=await query(
+    "SELECT id FROM media_assets WHERE id=$1 AND condominium_id=$2 AND shop_id IS NULL AND user_id IS NULL AND (storage_key IS NULL OR storage_key LIKE ($2::text || '/fairs/%'))",
+    [id,tenant]
+  );
   if(!r.rowCount)bad('A capa precisa ser enviada para este condomínio.',403);
 }
 function validatePeriod(start:string,end:string){

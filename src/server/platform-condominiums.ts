@@ -47,7 +47,11 @@ export async function handlePlatformCondominiums(req:NextRequest,method:string,p
     const existsSubdomain=await query('SELECT id FROM condominiums WHERE subdomain=$1',[baseSubdomain]);
     const subdomain=existsSubdomain.rowCount?baseSubdomain.slice(0,38)+crypto.randomBytes(4).toString('hex'):baseSubdomain;
     if(slug.length<3)bad('Identificador do condomínio inválido.');
-    const hostname=b.custom_domain?normalizeTenantDomain(b.custom_domain):null;
+    let hostname:string|null=null;
+    if(b.custom_domain){
+      try{hostname=normalizeTenantDomain(b.custom_domain);}
+      catch(e){bad(e instanceof Error?e.message:'Domínio personalizado inválido.');}
+    }
     const hash=inviteHash(b.invite_code);
     const existing=await query('SELECT id FROM condominiums WHERE invite_code_hash=$1',[hash]);
     if(existing.rowCount)bad('Este código de condomínio já está em uso.',409);
