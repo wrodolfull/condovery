@@ -135,7 +135,7 @@ try{
     await page.locator('.shop-rating').waitFor({state:'visible'});
     await verify(page,'shop',width);
     const shopPath=new URL(page.url()).pathname;
-    if(!/^\/loja\/[a-z0-9-]+$/.test(shopPath))throw Error('Store profile must expose readable storefront URL');
+    if(!/^\/(?:[a-z0-9-]+\/)?loja\/[a-z0-9-]+$/.test(shopPath))throw Error('Store profile must expose readable storefront URL');
     const shared=await context.newPage();
     await shared.goto(origin+shopPath,{waitUntil:'domcontentloaded'});
     await shared.locator('.shop-rating').waitFor({state:'visible',timeout:15000});

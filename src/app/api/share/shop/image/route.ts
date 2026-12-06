@@ -8,11 +8,15 @@ export const dynamic='force-dynamic';
 const valid=/^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 export async function GET(req:NextRequest){
   const slug=req.nextUrl.searchParams.get('slug')||'';
+  const condo=req.nextUrl.searchParams.get('condominio')||'';
   if(slug.length>80||!valid.test(slug))return new NextResponse(null,{status:404});
+  if(condo&&(condo.length>80||!valid.test(condo)))return new NextResponse(null,{status:404});
   let tenant:Awaited<ReturnType<typeof tenantForRequest>>;
   try{tenant=await tenantForRequest(req);}catch{return new NextResponse(null,{status:404});}
   const params:string[]=[slug];
-  const scope=tenant?(params.push(tenant.id),' AND s.condominium_id=$2'):'';
+  let scope='';
+  if(tenant){params.push(tenant.id);scope+=' AND s.condominium_id=$'+params.length;}
+  if(condo){params.push(condo);scope+=' AND c.slug=$'+params.length;}
   const found=await query<{mime:string;storage_key:string|null;bytes:Buffer|null}>(
     "SELECT m.mime,m.storage_key,m.bytes FROM shops s "+
     "JOIN condominiums c ON c.id=s.condominium_id AND c.is_active=true "+
