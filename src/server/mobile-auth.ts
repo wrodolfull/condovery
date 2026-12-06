@@ -137,7 +137,13 @@ export async function handleMobileAuth(
   if (!path.startsWith("mobile/auth/")) return null;
   if (path === "mobile/auth/login" && method === "POST")
     return nativeSession(
-      (await passwordMember(req, await req.json(), tenantId)).id,
+      (
+        await passwordMember(
+          req,
+          await req.json().catch(() => bad("JSON inválido.")),
+          tenantId,
+        )
+      ).id,
     );
   if (path === "mobile/auth/google/start" && method === "POST") {
     if (!googleConfigured()) bad("Login Google indisponível.", 503);
@@ -147,7 +153,7 @@ export async function handleMobileAuth(
         challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
         state: z.string().regex(/^[a-f0-9]{64}$/),
       })
-      .parse(await req.json());
+      .parse(await req.json().catch(() => bad("JSON inválido.")));
     await limitAuthentication(req, "oauth", "mobile-start");
     const flow = token();
     const { client, pkceValues } = googleAuthClient();
@@ -242,7 +248,7 @@ export async function handleMobileAuth(
         verifier: z.string().regex(/^[a-f0-9]{64}$/),
         state: z.string().regex(/^[a-f0-9]{64}$/),
       })
-      .parse(await req.json());
+      .parse(await req.json().catch(() => bad("JSON inválido.")));
     await limitAuthentication(req, "oauth", "mobile-exchange");
     const r = await query(
       "DELETE FROM mobile_auth_grants WHERE token_hash=$1 AND challenge=$2 AND client_state=$3 AND expires_at>now() RETURNING *",
@@ -274,13 +280,13 @@ export async function handleMobileAuth(
     const b = z
       .object({
         signup_token: z.string().regex(/^[a-f0-9]{64}$/),
-        invite: z.string().min(10).max(150),
+        invite: z.string().trim().min(10).max(150),
         name: z.string().trim().min(2).max(90),
-        phone: z.string().min(10).max(20),
-        tower: z.string().min(1).max(60),
-        apartment: z.string().min(1).max(24),
+        phone: z.string().trim().min(10).max(20),
+        tower: z.string().trim().min(1).max(60),
+        apartment: z.string().trim().min(1).max(24),
       })
-      .parse(await req.json());
+      .parse(await req.json().catch(() => bad("JSON inválido.")));
     await limitAuthentication(req, "registration", tokenHash(b.signup_token));
     const id = await transaction(async (tx) => {
       const pending = await tx.query(
@@ -296,17 +302,20 @@ export async function handleMobileAuth(
       );
       if (deleting.rowCount)
         bad("A exclusão anterior ainda está em processamento.", 409);
-      const condo = await tx.query(
-        "SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true",
-        [inviteHash(b.invite)],
-      );
+      const expectedCondo = tenantId ?? (p.condominium_id as string | null) ?? null;
+      if (tenantId && p.condominium_id && p.condominium_id !== tenantId)
+        bad("Código de convite inválido.");
+      const condo = expectedCondo
+        ? await tx.query(
+            "SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND id=$2 AND is_active=true",
+            [inviteHash(b.invite), expectedCondo],
+          )
+        : await tx.query(
+            "SELECT id,towers FROM condominiums WHERE invite_code_hash=$1 AND is_active=true",
+            [inviteHash(b.invite)],
+          );
       const c = condo.rows[0];
       if (!c) bad("Código de convite inválido.");
-      if (
-        (p.condominium_id && p.condominium_id !== c.id) ||
-        (tenantId && tenantId !== c.id)
-      )
-        bad("Código de outro condomínio.", 403);
       if (!c.towers.includes(b.tower)) bad("Torre inválida.");
       const created = await tx.query(
         "INSERT INTO users(condominium_id,name,email,phone,password_hash,supabase_auth_user_id,google_auth_user_id,tower,apartment,status) VALUES($1,$2,$3,$4,NULL,$5,$5,$6,$7,'approved') ON CONFLICT(email) DO NOTHING RETURNING id",

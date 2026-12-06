@@ -1,4 +1,5 @@
 import type {Metadata} from 'next';
+import {notFound} from 'next/navigation';
 import {AdvertiserReportView} from '@/components/AdvertiserReportView';
 
 export const metadata:Metadata={
@@ -9,5 +10,6 @@ export const metadata:Metadata={
 };
 export default async function PublicAdReport({params}:{params:Promise<{token:string}>}){
   const {token}=await params;
+  if(!/^[a-f0-9]{64}$/i.test(token))notFound();
   return <AdvertiserReportView token={token}/>;
 }

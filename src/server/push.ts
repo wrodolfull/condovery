@@ -227,35 +227,6 @@ export async function handlePushApi(
   parts: string[],
   u: Viewer,
 ): Promise<NextResponse | null> {
-  if(path==="platform/discovery-campaigns"){
-    if(!u.is_superadmin||u.status!=="approved")
-      bad("Acesso restrito ao superadmin.",403);
-    if(method==="GET"){
-      const r=await query<{campaign:string;enabled:boolean}>(
-        "SELECT campaign,enabled FROM discovery_campaign_rules WHERE condominium_id=$1",
-        [u.condominium_id]
-      );
-      return json({
-        campaigns:discoveryCampaigns.map(rule=>({
-          ...rule,enabled:r.rows.find(row=>row.campaign===rule.key)?.enabled??false,
-          variants:discoveryMessages(rule.key,rule.key==="new_shop"?"Loja da Vizinha":undefined),
-        })),
-      });
-    }
-    if(method==="PATCH"){
-      const b=z.object({
-        campaign:z.enum(["new_shop","new_products","sunday_food"]),
-        enabled:z.boolean(),
-      }).strict().parse(await req.json());
-      await query(
-        "INSERT INTO discovery_campaign_rules(condominium_id,campaign,enabled) VALUES($1,$2,$3) " +
-        "ON CONFLICT(condominium_id,campaign) DO UPDATE SET enabled=$3,updated_at=now()",
-        [u.condominium_id,b.campaign,b.enabled]
-      );
-      return json({ok:true});
-    }
-    bad("Método não permitido.",405);
-  }
   // Seller broadcasts are retired. Reject even old clients using the route.
   if (path === "shops/mine/push")
     bad("Avisos de lojas foram desativados.", 410);
@@ -270,7 +241,7 @@ export async function handlePushApi(
         client_key: uuid,
       })
       .strict()
-      .parse(await req.json());
+      .parse(await req.json().catch(() => bad("JSON inválido.")));
     return json(await broadcast(u, b), 201);
   }
   if (!path.startsWith("push/")) return null;
@@ -287,7 +258,7 @@ export async function handlePushApi(
           project_id: uuid,
         })
         .strict()
-        .parse(await req.json());
+        .parse(await req.json().catch(() => bad("JSON inválido.")));
       if (
         !process.env.EXPO_PROJECT_ID ||
         b.project_id !== process.env.EXPO_PROJECT_ID
@@ -408,7 +379,7 @@ export async function handlePushApi(
           discovery: z.boolean().optional(),
         })
         .strict()
-        .parse(await req.json());
+        .parse(await req.json().catch(() => bad("JSON inválido.")));
       await query(
         "INSERT INTO push_preferences(user_id,condominium,orders,seller_orders,discovery) VALUES($1,$2,$3,$4,COALESCE($5,false)) " +
         "ON CONFLICT(user_id) DO UPDATE SET condominium=$2,orders=$3,seller_orders=$4,discovery=COALESCE($5,push_preferences.discovery)",

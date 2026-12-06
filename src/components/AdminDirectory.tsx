@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {Download,Search} from 'lucide-react';
+import {apiFetch} from '@/lib/session-expiry';
 
 type Item={id:string;name:string;status:string;email?:string;phone?:string;tower?:string;apartment?:string;owner_name?:string;created_at:string};
 type ResponseData={items:Item[];page:number;total:number;pageSize:number;totalPages:number};
@@ -28,7 +29,7 @@ export function AdminDirectory({kind,condominiumId,towers,onChanged}:Props){
   useEffect(()=>{
     let active=true;
     setLoading(true);
-    fetch(url,{credentials:'same-origin',cache:'no-store'})
+    apiFetch(url,{cache:'no-store'})
       .then(async response=>{
         const body=await response.json();
         if(!response.ok)throw Error(body.error||'Não foi possível carregar os cadastros.');
@@ -47,8 +48,8 @@ export function AdminDirectory({kind,condominiumId,towers,onChanged}:Props){
     const next=item.status==='suspended'?'approved':'suspended';
     setUpdating(item.id);setError('');setNotice('');
     try{
-      const response=await fetch('/api/admin/'+kind+'/'+item.id,{
-        method:'PATCH',credentials:'same-origin',
+      const response=await apiFetch('/api/admin/'+kind+'/'+item.id,{
+        method:'PATCH',
         headers:{'Content-Type':'application/json'},body:JSON.stringify({status:next})
       });
       const body=await response.json().catch(()=>({}));

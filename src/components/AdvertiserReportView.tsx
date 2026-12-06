@@ -1,7 +1,8 @@
 'use client';
 import {useEffect,useState} from 'react';
-import {ArrowLeft,Download,Eye,MousePointerClick,TrendingUp} from 'lucide-react';
+import {Download,Eye,MousePointerClick,TrendingUp} from 'lucide-react';
 import type {AdvertiserReport,ReportRange} from '@/server/advertiser-report';
+import {currentSessionGeneration,SESSION_EXPIRED_EVENT,sessionWasRevoked} from '@/lib/session-expiry';
 
 type Props={campaignId?:string;token?:string};
 const number=(value:number)=>value.toLocaleString('pt-BR');
@@ -12,17 +13,29 @@ export function AdvertiserReportView({campaignId,token}:Props){
   const [report,setReport]=useState<AdvertiserReport|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
-  const prefix=campaignId?'/api/platform/ads/'+campaignId+'/report':'/api/ads-reports/'+token;
+  const safeCampaign=campaignId?encodeURIComponent(campaignId):'';
+  const safeToken=token&&/^[a-f0-9]{64}$/i.test(token)?encodeURIComponent(token):'';
+  const prefix=safeCampaign?'/api/platform/ads/'+safeCampaign+'/report':safeToken?'/api/ads-reports/'+safeToken:'';
   useEffect(()=>{
+    if(!prefix){setLoading(false);setError('Link de relatório inválido.');return;}
     let active=true;
+    const generation=currentSessionGeneration();
     setLoading(true);setError('');setReport(null);
-    fetch(prefix+'?range='+range,{cache:'no-store',credentials:'same-origin'})
-      .then(async res=>{const data=await res.json();if(!res.ok)throw Error(data.error||'Relatório indisponível.');return data as AdvertiserReport;})
+    fetch(prefix+'?range='+encodeURIComponent(range),{cache:'no-store',credentials:'same-origin'})
+      .then(async res=>{
+        if(safeCampaign&&sessionWasRevoked(res.status,'platform/ads/'+safeCampaign+'/report','GET',generation)){
+          window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+          throw Error('Sua sessão expirou. Entre novamente para continuar.');
+        }
+        const data=await res.json().catch(()=>({}));
+        if(!res.ok)throw Error(data.error||'Relatório indisponível.');
+        return data as AdvertiserReport;
+      })
       .then(data=>{if(active)setReport(data);})
       .catch(e=>{if(active)setError(e instanceof Error?e.message:'Não foi possível consultar o relatório.');})
       .finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;};
-  },[prefix,range]);
+  },[prefix,range,safeCampaign]);
   const chart=report?.daily.slice(-30)??[];
   const max=Math.max(1,...chart.map(row=>row.impressions));
   return <section className={'adreport'+(!campaignId?' adreport-public':'')} aria-label="Relatório da campanha">
@@ -32,9 +45,9 @@ export function AdvertiserReportView({campaignId,token}:Props){
         <h2>{report?.campaign.merchant_name||'Relatório de publicidade'}</h2>
         {report&&<p>{report.campaign.headline} · {report.campaign.condominium_name}</p>}
       </div>
-      <a className="outline-button adreport-download" href={prefix+'/pdf?range='+range} download>
+      {report&&prefix&&<a className="outline-button adreport-download" href={prefix+'/pdf?range='+encodeURIComponent(range)} download>
         <Download size={16}/> Gerar PDF
-      </a>
+      </a>}
     </div>
     <label className="adreport-filter">Período
       <select value={range} onChange={e=>setRange(e.target.value as ReportRange)}>

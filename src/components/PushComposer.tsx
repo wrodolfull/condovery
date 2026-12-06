@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { clientUUID } from "@/lib/client-uuid";
+import { apiFetch } from "@/lib/session-expiry";
 export function PushComposer() {
   const [title, setTitle] = useState(""),
     [text, setText] = useState(""),
@@ -55,7 +56,7 @@ export function PushComposer() {
           setMessage("");
           key.current ??= clientUUID();
           try {
-            const r = await fetch(
+            const r = await apiFetch(
               "/api/admin/push/announcements",
               {
                 method: "POST",

@@ -32,7 +32,10 @@ function superadmin(u:Viewer){if(!u.is_superadmin||u.status!=='approved')bad('Ac
 async function verifyImage(image:string,tenantId:string){
   const mediaId=imagePattern.exec(image)?.[1];
   if(!mediaId)bad('Envie a imagem pelo upload.');
-  const found=await query('SELECT id FROM media_assets WHERE id=$1 AND condominium_id=$2 AND shop_id IS NULL AND user_id IS NULL',[mediaId,tenantId]);
+  const found=await query(
+    "SELECT id FROM media_assets WHERE id=$1 AND condominium_id=$2 AND shop_id IS NULL AND user_id IS NULL AND (storage_key IS NULL OR storage_key LIKE ($2::text || '/ads/%'))",
+    [mediaId,tenantId]
+  );
   if(!found.rowCount)bad('A imagem não pertence a este condomínio.',403);
 }
 async function validateCampaign(input:CampaignInput){
