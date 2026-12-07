@@ -35,15 +35,15 @@ import {IMAGE_MIME_TYPES, imageSizeIsAllowed} from '@/lib/image-limits';
 import {selectedOptions, selectionBounds, changeOptionSelection, optionSelectionMax, previewExtrasTotal, arrivalInstructionOptions, toggleArrivalInstruction, type OptionGroup, type Selection} from '@/lib/orders';
 import {
   ArrowLeft, ArrowRight, Bell, Building2, CakeSlice, Check, CheckCircle2, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, Coffee, Gift, Heart, Home, ImagePlus, LayoutGrid, LogOut, MapPin,
-  Menu, Megaphone, MessageCircle, FileText, Minus, Package, Plus, Receipt, Search, Settings, Share2, ShieldCheck, ShoppingBag, ShoppingBasket,
+  CircleHelp, Clock3, Coffee, Eye, Gift, Heart, Home, ImagePlus, LayoutGrid, LogOut, MapPin,
+  Menu, Megaphone, MessageCircle, FileText, Minus, Package, Pencil, Plus, Receipt, Search, Settings, Share2, ShieldCheck, ShoppingBag, ShoppingBasket,
   SlidersHorizontal, Sparkles, Store, Tag, Trash2, Truck, UserRound, Utensils, X, Shirt, Sandwich,
   Pizza, IceCreamCone, Wrench, HeartPulse, House, Smartphone, PauseCircle, PlayCircle
 } from 'lucide-react';
 
 type Viewer={id:string;condominium_id:string;name:string;email:string;phone:string;avatar_image:string|null;role:'admin'|'resident';status:'pending'|'approved'|'suspended';tower:string;apartment:string;condominium_name:string;condominium_slug?:string;towers:string[];is_superadmin?:boolean};
 type Category={id:string;name:string;icon:string;is_active?:boolean};
-type Shop={id:string;slug:string;name:string;description:string;cover_image:string|null;logo_image:string|null;status?:string;is_open:boolean;delivery_enabled:boolean;delivery_fee_cents:number;pickup_enabled:boolean;lead_time:string;pickup_instructions?:string;whatsapp?:string;payment_methods:PaymentMethod[]};
+type Shop={id:string;slug:string;name:string;description:string;cover_image:string|null;logo_image:string|null;status?:string;is_open:boolean;is_owner?:boolean;delivery_enabled:boolean;delivery_fee_cents:number;pickup_enabled:boolean;lead_time:string;pickup_instructions?:string;whatsapp?:string;payment_methods:PaymentMethod[]};
 type Product={id:string;shop_id:string;shop_name?:string;is_open?:boolean;visibility:'available'|'unavailable'|'hidden';category_id:string;name:string;description:string;price_cents:number;promo_price_cents:number|null;image_url:string|null;stock:number|null;is_available?:boolean;lead_time?:string;is_featured?:boolean;option_groups?:OptionGroup[]};
 type Order={id:string;code:number;status:string;has_review?:boolean;can_review?:boolean;is_own_shop?:boolean;total_cents:number;shop_name:string;buyer_name:string;buyer_phone:string;tower:string;apartment:string;fulfillment:string;delivery_day:string|null;delivery_window:string;delivery_instructions:string[];note:string;subtotal_cents:number;delivery_fee_cents:number;payment_method?:PaymentMethod|null;items:{name:string;quantity:number;unit_price_cents:number;note:string;options?:{group:string;name:string;price_cents:number;quantity?:number}[]}[];created_at:string};
 type ReviewStatus='pending'|'approved'|'rejected';
@@ -188,7 +188,7 @@ function OrderProgress({status}:{status:string}) {
     </div>)}
   </div>;
 }
-function ProductCard({p,onClick,favorite,onFavorite}:{p:Product;onClick:()=>void;favorite:boolean;onFavorite:(id:string)=>void}){
+function ProductCard({p,onClick,favorite,onFavorite,onEdit}:{p:Product;onClick:()=>void;favorite:boolean;onFavorite:(id:string)=>void;onEdit?:()=>void}){
   const soldOut=p.stock===0;
   const closed=p.is_open===false;
   const unavailable=closed||soldOut||p.visibility==='unavailable';
@@ -206,9 +206,11 @@ function ProductCard({p,onClick,favorite,onFavorite}:{p:Product;onClick:()=>void
         </div>
       </div>
     </button>
-    <button disabled={closed} className={'favorite-heart'+(favorite?' is-favorite':'')} onClick={()=>onFavorite(p.id)} aria-label={favorite?'Remover dos favoritos':'Salvar nos favoritos'} aria-pressed={favorite}>
+    {onEdit?<button type="button" className="product-edit-button" onClick={onEdit} aria-label={'Editar '+p.name} title="Editar produto">
+      <Pencil size={15}/>
+    </button>:<button disabled={closed} className={'favorite-heart'+(favorite?' is-favorite':'')} onClick={()=>onFavorite(p.id)} aria-label={favorite?'Remover dos favoritos':'Salvar nos favoritos'} aria-pressed={favorite}>
       <Heart size={19} fill={favorite?'currentColor':'none'}/>
-    </button>
+    </button>}
   </article>;
 }
 
@@ -958,6 +960,17 @@ export default function Page(){
       window.history.replaceState({},'',shopSharePath(data.shop.slug,viewer?.condominium_slug));
     }catch(e){fail(e);}finally{setBusy(false);}
   }
+  function openSellerEditor(target:'settings'|'new-product'|'product',product?:Product){
+    if(!myShop)void loadMine().catch(fail);
+    if(target==='settings'){
+      setSellerTab('settings');
+      setEditingProduct(false);
+    }else{
+      setSellerTab('products');
+      editProduct(target==='product'?product:undefined);
+    }
+    go('seller');
+  }
   async function shareShop(id:string,name:string){
     const shop=home.shops.find(item=>item.id===id)??(selectedShop?.shop.id===id?selectedShop.shop:null)??(myShop?.id===id?myShop:null);
     const link=new URL(shop?.slug?shopSharePath(shop.slug,viewer?.condominium_slug):'/?loja='+encodeURIComponent(id),window.location.origin).toString();
@@ -1575,10 +1588,16 @@ export default function Page(){
         {!shopDirectoryLoading&&!shopDirectoryError&&shopDirectory.key===shopDirectoryKey&&shopDirectory.hasMore&&shopDirectory.nextCursor&&<button className="outline-button load-more" onClick={()=>setShopDirectoryRequest({key:shopDirectoryKey,cursor:shopDirectory.nextCursor})}>Mostrar mais lojas <ArrowRight size={17}/></button>}
       </>}
 
-      {view==='shop'&&selectedShop&&<>
+      {view==='shop'&&selectedShop&&(()=>{const isOwnShop=Boolean(selectedShop.shop.is_owner||(myShop&&myShop.id===selectedShop.shop.id));return <>
         <button className="back-link" onClick={()=>go('home')}><ArrowLeft size={18}/> Voltar às lojas</button>
-        <div className={"shop-cover"+(!selectedShop.shop.is_open?" is-shop-closed":"")}>{selectedShop.shop.cover_image?<img src={selectedShop.shop.cover_image} alt={'Capa '+selectedShop.shop.name}/>:<div className="shop-cover-fallback"><Store size={62}/></div>}</div>
-        <div className={"shop-profile-photo"+(!selectedShop.shop.is_open?" is-shop-closed":"")}><ShopLogo src={selectedShop.shop.logo_image} name={selectedShop.shop.name}/></div>
+        <div className={"shop-cover"+(!selectedShop.shop.is_open?" is-shop-closed":"")}>
+          {selectedShop.shop.cover_image?<img src={selectedShop.shop.cover_image} alt={'Capa '+selectedShop.shop.name}/>:<div className="shop-cover-fallback"><Store size={62}/></div>}
+          {isOwnShop&&<button type="button" className="shop-cover-edit-btn" onClick={()=>openSellerEditor('settings')} aria-label="Editar capa da loja" title="Editar capa"><Pencil size={13}/> Capa</button>}
+        </div>
+        <div className={"shop-profile-photo"+(!selectedShop.shop.is_open?" is-shop-closed":"")}>
+          <ShopLogo src={selectedShop.shop.logo_image} name={selectedShop.shop.name}/>
+          {isOwnShop&&<button type="button" className="shop-logo-edit-btn" onClick={()=>openSellerEditor('settings')} aria-label="Editar logo da loja" title="Editar logo"><Pencil size={13}/></button>}
+        </div>
         <div className="shop-head"><div><h1>{selectedShop.shop.name}</h1><p>{selectedShop.shop.description}</p></div>
           <div className="shop-actions">
             <Pill tone={selectedShop.shop.is_open?'green':'neutral'}>{selectedShop.shop.is_open?'Aceitando pedidos':'Fechada'}</Pill>
@@ -1591,7 +1610,9 @@ export default function Page(){
             <button className="shop-share-button" onClick={()=>shareShop(selectedShop.shop.id,selectedShop.shop.name)}>
               <Share2 size={17}/> Compartilhar loja
             </button>
-            <button className="report-trigger" onClick={()=>setReportTarget({type:'shop',id:selectedShop.shop.id,name:selectedShop.shop.name})}>Denunciar loja</button>
+            {isOwnShop?<button type="button" className="shop-owner-edit-button" onClick={()=>openSellerEditor('settings')}>
+              <Pencil size={15}/> Editar loja
+            </button>:<button className="report-trigger" onClick={()=>setReportTarget({type:'shop',id:selectedShop.shop.id,name:selectedShop.shop.name})}>Denunciar loja</button>}
           </div>
         </div>
         <div className="shop-rating" aria-label="Avaliação da loja">
@@ -1606,15 +1627,15 @@ export default function Page(){
           <div className="shop-offers-scroll" role="region" aria-label="Ofertas da loja" tabIndex={0}>
             {selectedShop.products.filter(p=>p.visibility==='available'&&p.promo_price_cents!=null&&p.promo_price_cents<p.price_cents&&p.stock!==0).map(p=>
               <div className="shop-offer-item" key={p.id}>
-                <ProductCard p={{...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open}} onClick={()=>openProduct({...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open})} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite}/>
+                <ProductCard p={{...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open}} onClick={()=>openProduct({...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open})} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite} onEdit={isOwnShop?()=>openSellerEditor('product',p):undefined}/>
               </div>
             )}
           </div>
         </>}
         {!selectedShop.shop.is_open&&<p className="shop-closed-notice" role="status">Loja fechada. Os produtos estão disponíveis para consulta, mas as compras estão temporariamente suspensas.</p>}
-        <SectionHeader title="Produtos da loja"/>
-        <div className="product-grid">{selectedShop.products.map(p=><ProductCard key={p.id} p={{...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open}} onClick={()=>openProduct({...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open})} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite}/>)}</div>
-        {!selectedShop.products.length&&<Empty title="Loja sem produtos no momento" subtitle="Em breve, novidades por aqui."/>}
+        <SectionHeader title="Produtos da loja" action={isOwnShop?'Novo produto':undefined} onAction={isOwnShop?()=>openSellerEditor('new-product'):undefined}/>
+        <div className="product-grid">{selectedShop.products.map(p=><ProductCard key={p.id} p={{...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open}} onClick={()=>openProduct({...p,shop_name:selectedShop.shop.name,is_open:selectedShop.shop.is_open})} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite} onEdit={isOwnShop?()=>openSellerEditor('product',p):undefined}/>)}</div>
+        {!selectedShop.products.length&&<Empty title="Loja sem produtos no momento" subtitle="Em breve, novidades por aqui." action={isOwnShop?'Cadastrar produto':undefined} onAction={isOwnShop?()=>openSellerEditor('new-product'):undefined}/>}
         <section className="shop-reviews-section">
           <div className="section-heading"><h2>Avaliações dos moradores</h2></div>
           {shopReviews?.reviews.length?<div className="public-reviews-list">
@@ -1629,7 +1650,7 @@ export default function Page(){
             <span>As avaliações dos moradores aparecerão aqui.</span>
           </div>}
         </section>
-      </>}
+      </>})()}
 
       {view==='product'&&selectedProduct&&<>
         <button className="back-link" onClick={()=>selectedShop?go('shop'):go('home')}><ArrowLeft size={18}/> Voltar</button>
@@ -1998,12 +2019,14 @@ export default function Page(){
         </form></div>:<>
           <div className="seller-overview"><div><strong>{myShop.name}</strong><p>Seu painel de vendas</p></div>
             <div className="seller-overview-actions">
-              <Pill tone={myShop.status==='approved'&&myShop.is_open?'green':'orange'}>{myShop.status==='approved'&&!myShop.is_open?'Fechada':statusLabel[myShop.status??'pending']}</Pill>
+              <Pill tone={myShop.status==='approved'?(myShop.is_open?'green':'neutral'):'orange'}>{myShop.status==='approved'?(myShop.is_open?'Loja aberta':'Loja fechada'):statusLabel[myShop.status??'pending']}</Pill>
               {myShop.status==='approved'&&<>
                 <button className="outline-button seller-pause-button" disabled={busy} type="button" onClick={toggleShopOpen}>
                   {myShop.is_open?<PauseCircle size={17}/>:<PlayCircle size={17}/>}
                   {myShop.is_open?'Fechar loja':'Abrir loja'}</button>
-                <button className="shop-share-button" onClick={()=>shareShop(myShop.id,myShop.name)}>
+                <button className="outline-button seller-preview-button" disabled={busy} type="button" onClick={()=>openShop(myShop.id)}>
+                  <Eye size={16}/> Ver minha loja</button>
+                <button className="shop-share-button" type="button" onClick={()=>shareShop(myShop.id,myShop.name)}>
                   <Share2 size={16}/> Compartilhar loja</button>
               </>}
             </div></div>
