@@ -78,7 +78,7 @@ function MoneyInput({cents,onValue}:{cents:number;onValue:(value:number)=>void})
 }
 type HomeData={categories:Category[];shops:Shop[];products:Product[];recentProducts:Product[]};
 type AdminData={towers:string[];stats:{residents:number;shops:number;orders:number};categories:Category[]};
-type View='inbox'|'notification-preferences'|'fairs'|'ads-admin'|'home'|'categories'|'favorites'|'orders'|'account'|'shop'|'product'|'cart'|'success'|'seller'|'admin'|'platform'|'giveaways';
+type View='inbox'|'notification-preferences'|'fairs'|'ads-admin'|'home'|'categories'|'offers'|'favorites'|'orders'|'account'|'shop'|'product'|'cart'|'success'|'seller'|'admin'|'platform'|'giveaways';
 type Tenant={id:string;name:string;slug:string;subdomain:string;custom_domain:string|null;is_active:boolean;residents:number;shops:number};
 const money=(n:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n/100);
 const price=(p:Product)=>p.promo_price_cents??p.price_cents;
@@ -246,6 +246,12 @@ export default function Page(){
   const [catalogPage,setCatalogPage]=useState(0);
   const [catalogHasMore,setCatalogHasMore]=useState(false);
   const [catalogLoading,setCatalogLoading]=useState(false);
+  const [offersProducts,setOffersProducts]=useState<Product[]>([]);
+  const [offersPage,setOffersPage]=useState(0);
+  const [offersHasMore,setOffersHasMore]=useState(false);
+  const [offersLoading,setOffersLoading]=useState(false);
+  const [offersError,setOffersError]=useState('');
+  const [offersReload,setOffersReload]=useState(0);
   const [shopDirectory,setShopDirectory]=useState<{key:string;shops:Shop[];nextCursor:string|null;hasMore:boolean}>({key:'',shops:[],nextCursor:null,hasMore:false});
   const [shopDirectoryRequest,setShopDirectoryRequest]=useState<{key:string;cursor:string|null}>({key:'',cursor:null});
   const [shopDirectoryLoading,setShopDirectoryLoading]=useState(false);
@@ -804,6 +810,21 @@ export default function Page(){
     },query.trim()?300:100);
     return()=>{active=false;window.clearTimeout(timer);};
   },[viewer?.id,viewer?.status,viewer?.condominium_id,view,category,query,catalogPage]);
+  useEffect(()=>{
+    if(!viewer||viewer.status!=='approved'||view!=='offers')return;
+    let active=true;
+    setOffersLoading(true);
+    setOffersError('');
+    const params=new URLSearchParams({page:String(offersPage),limit:'24',promo:'1'});
+    api<{products:Product[];hasMore:boolean}>('catalog?'+params.toString()).then(r=>{
+      if(!active)return;
+      setOffersProducts(old=>offersPage===0?r.products:[...old,...r.products]);
+      setOffersHasMore(r.hasMore);
+    }).catch(e=>{
+      if(active)setOffersError(e instanceof Error?e.message:'Não foi possível carregar as ofertas.');
+    }).finally(()=>{if(active)setOffersLoading(false);});
+    return()=>{active=false;};
+  },[viewer?.id,viewer?.status,viewer?.condominium_id,view,offersPage,offersReload]);
   const shopDirectoryKey=(viewer?.condominium_id??'')+'|'+query.trim();
   useEffect(()=>{
     if(view==='categories'&&viewer?.status==='approved'){
@@ -1518,12 +1539,12 @@ export default function Page(){
   </div></section>}
         {!query&&<>
           <FairHomeTeaser condominiumId={viewer.condominium_id} onOpen={()=>go('fairs')}/>
-          {ads.length>0?<AdsCarousel campaigns={ads}/>:<section className="weekly-offer-banner">
+          {ads.length>0?<AdsCarousel campaigns={ads}/>:<section className="weekly-offer-banner" onClick={()=>{setOffersPage(0);setOffersProducts([]);setOffersReload(n=>n+1);go('offers');}}>
             <div className="weekly-offer-copy">
               <span className="eyebrow">ACHADINHOS DA VIZINHANÇA</span>
               <h2>Ofertas da semana</h2>
               <p>Confira o que seus vizinhos prepararam por aqui.</p>
-              <button onClick={()=>{setCategory('');go('categories');}}>Conferir agora <ArrowRight size={17}/></button>
+              <button type="button" onClick={e=>{e.stopPropagation();setOffersPage(0);setOffersProducts([]);setOffersReload(n=>n+1);go('offers');}}>Conferir agora <ArrowRight size={17}/></button>
             </div>
             <IllustrationSlot className="weekly-offer-art" src={artwork.weeklyOffers}
               alt="Arte promocional das ofertas da semana"
@@ -1586,6 +1607,18 @@ export default function Page(){
         {shopDirectoryError&&<div role="alert" className="loading-inline">{shopDirectoryError} <button className="outline-button" onClick={()=>setShopDirectoryRequest(current=>({...current}))}>Tentar novamente</button></div>}
         {!shopDirectoryLoading&&!shopDirectoryError&&shopDirectory.key===shopDirectoryKey&&!visibleDirectoryShops.length&&<Empty art="emptyShops" title="Nenhuma loja encontrada" subtitle={query?'Tente buscar por outro nome.':'As lojas aprovadas aparecerão aqui.'}/>}
         {!shopDirectoryLoading&&!shopDirectoryError&&shopDirectory.key===shopDirectoryKey&&shopDirectory.hasMore&&shopDirectory.nextCursor&&<button className="outline-button load-more" onClick={()=>setShopDirectoryRequest({key:shopDirectoryKey,cursor:shopDirectory.nextCursor})}>Mostrar mais lojas <ArrowRight size={17}/></button>}
+      </>}
+
+      {view==='offers'&&<>
+        <button className="back-link" onClick={()=>go('home')}><ArrowLeft size={18}/> Voltar ao início</button>
+        <div className="page-title"><h1>Ofertas da semana</h1><p>Produtos com preço promocional nas lojas do seu condomínio.</p></div>
+        {offersError&&<div role="alert" className="loading-inline">{offersError} <button className="outline-button" onClick={()=>setOffersReload(n=>n+1)}>Tentar novamente</button></div>}
+        {offersProducts.length?<div className="product-grid">{offersProducts.map(p=><ProductCard key={p.id} p={p} onClick={()=>openProduct(p)} favorite={favoriteIds.includes(p.id)} onFavorite={toggleFavorite}/>)}</div>:
+          offersLoading?<div className="loading-inline"><div className="spinner"/> Buscando ofertas...</div>:
+          !offersError&&<Empty title="Nenhuma oferta ativa no momento" subtitle="Quando os vizinhos colocarem produtos com preço promocional, eles aparecerão aqui." action="Explorar todos os produtos" onAction={()=>{setCategory('');go('categories');}}/>}
+        {offersHasMore&&<button className="outline-button load-more" disabled={offersLoading} onClick={()=>setOffersPage(p=>p+1)}>
+          {offersLoading?'Carregando...':'Mostrar mais ofertas'} <ArrowRight size={17}/>
+        </button>}
       </>}
 
       {view==='shop'&&selectedShop&&(()=>{const isOwnShop=Boolean(selectedShop.shop.is_owner||(myShop&&myShop.id===selectedShop.shop.id));return <>

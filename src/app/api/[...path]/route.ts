@@ -640,11 +640,13 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     }
     const search=clean(req.nextUrl.searchParams.get('search'),100);
     const category=req.nextUrl.searchParams.get('category')||null;
+    const promoParam=req.nextUrl.searchParams.get('promo');
+    const promoOnly=promoParam==='1'||promoParam==='true';
     if(category&&!uuid(category))bad('Categoria inválida.');
     const escaped='%'+search.replace(/[%_\\]/g,'')+'%';
     const result=await query(
-      "SELECT p.id,p.shop_id,p.category_id,p.name,p.description,p.price_cents,p.promo_price_cents,p.image_url,"+buyerAvailableStockSQL+",p.visibility,p.lead_time,p.is_featured,p.option_groups,s.name AS shop_name,s.is_open FROM products p JOIN categories c ON c.id=p.category_id AND c.condominium_id=p.condominium_id AND c.is_active=true JOIN shops s ON s.id=p.shop_id AND s.condominium_id=p.condominium_id WHERE p.condominium_id=$1 AND p.visibility<>'hidden' AND p.deleted_at IS NULL AND s.status='approved' AND ($2::uuid IS NULL OR p.category_id=$2::uuid) AND ($3::text='' OR p.name ILIKE $3 ESCAPE '\\' OR s.name ILIKE $3 ESCAPE '\\') ORDER BY p.created_at DESC,p.id DESC LIMIT $4 OFFSET $5",
-      [u.condominium_id,category,search?escaped:'',limit+1,page*limit]
+      "SELECT p.id,p.shop_id,p.category_id,p.name,p.description,p.price_cents,p.promo_price_cents,p.image_url,"+buyerAvailableStockSQL+",p.visibility,p.lead_time,p.is_featured,p.option_groups,s.name AS shop_name,s.is_open FROM products p JOIN categories c ON c.id=p.category_id AND c.condominium_id=p.condominium_id AND c.is_active=true JOIN shops s ON s.id=p.shop_id AND s.condominium_id=p.condominium_id WHERE p.condominium_id=$1 AND p.visibility<>'hidden' AND p.deleted_at IS NULL AND s.status='approved' AND ($2::uuid IS NULL OR p.category_id=$2::uuid) AND ($3::text='' OR p.name ILIKE $3 ESCAPE '\\' OR s.name ILIKE $3 ESCAPE '\\') AND ($6::boolean=false OR (p.promo_price_cents IS NOT NULL AND p.promo_price_cents>0 AND p.promo_price_cents<p.price_cents AND p.visibility='available' AND (p.stock IS NULL OR p.stock>0))) ORDER BY CASE WHEN $6::boolean THEN (CASE WHEN s.is_open THEN 0 ELSE 1 END) ELSE 0 END, p.created_at DESC,p.id DESC LIMIT $4 OFFSET $5",
+      [u.condominium_id,category,search?escaped:'',limit+1,page*limit,promoOnly]
     );
     return out({products:result.rows.slice(0,limit),hasMore:result.rows.length>limit,page});
   }
