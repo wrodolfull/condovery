@@ -749,7 +749,7 @@ img{height:auto}
 .weekly-offer-banner{
   background:#ffe4d2;border:1px solid #ffd8bf;color:#3b281e;
   border-radius:26px;display:flex;align-items:center;justify-content:space-between;
-  position:relative;gap:10px;padding:24px;margin-top:26px;min-height:190px
+  position:relative;gap:10px;padding:24px;margin-top:26px;min-height:190px;cursor:pointer
 }
 .weekly-offer-copy{position:relative;z-index:2;min-width:0;max-width:61%}
 .weekly-offer-copy .eyebrow{font-size:10px;letter-spacing:.75px;color:#a04b28}
