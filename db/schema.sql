@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS shops (
   cover_image text,
   status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','suspended')),
   is_open boolean NOT NULL DEFAULT true,
+  is_public boolean NOT NULL DEFAULT false,
   delivery_enabled boolean NOT NULL DEFAULT true,
   pickup_enabled boolean NOT NULL DEFAULT true,
   lead_time text NOT NULL DEFAULT '',

@@ -406,6 +406,57 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     }
     return out({viewer:u,googleSignup});
   }
+  if(parts[0]==='media'&&parts[1]&&method==='GET'){
+    if(!uuid(parts[1]))bad('Arquivo inválido.');
+    const sessionUser=await sessionViewer(req);
+    let r:{rowCount:number|null;rows:{mime:string;bytes:Buffer|null;storage_key:string|null;user_id:string|null}[]}={rowCount:0,rows:[]};
+    let isPublicAsset=false;
+    if(sessionUser&&sessionUser.status==='approved'){
+      r=await query('SELECT mime,bytes,storage_key,user_id FROM media_assets WHERE condominium_id=$1 AND id=$2',[sessionUser.condominium_id,parts[1]]);
+      // A global administrator may preview ONLY a cross-tenant ad image.
+      // Fair, giveaway, draft, seller and personal images stay tenant-scoped,
+      // even when their media_assets row has no shop_id or user_id.
+      if(!r.rowCount&&sessionUser.is_superadmin){
+        r=await query(
+          "SELECT m.mime,m.bytes,m.storage_key,m.user_id FROM media_assets m "+
+          "WHERE m.id=$1 AND m.shop_id IS NULL AND m.user_id IS NULL "+
+          "AND (m.storage_key LIKE (m.condominium_id::text || '/ads/%') "+
+          "OR EXISTS(SELECT 1 FROM advertising_campaigns a WHERE a.condominium_id=m.condominium_id "+
+          "AND a.image_url='/api/media/' || m.id::text))",
+          [parts[1]]
+        );
+      }
+      if(r.rowCount&&r.rows[0].user_id&&r.rows[0].user_id!==sessionUser.id)bad('Foto pessoal indisponível.',403);
+    }
+    if(!r.rowCount){
+      // Public storefront images: strictly cover, logo, or visible product image of an approved public shop.
+      r=await query(
+        "SELECT m.mime,m.bytes,m.storage_key,m.user_id FROM media_assets m "+
+        "JOIN shops s ON s.id=m.shop_id AND s.condominium_id=m.condominium_id "+
+        "JOIN condominiums c ON c.id=s.condominium_id "+
+        "WHERE m.id=$1 AND m.user_id IS NULL AND s.status='approved' AND s.is_public=true AND c.is_active=true "+
+        "AND (s.cover_image='/api/media/' || m.id::text OR s.logo_image='/api/media/' || m.id::text "+
+        "OR EXISTS(SELECT 1 FROM products p WHERE p.shop_id=s.id AND p.condominium_id=s.condominium_id "+
+        "AND p.visibility<>'hidden' AND p.deleted_at IS NULL AND p.image_url='/api/media/' || m.id::text)) LIMIT 1",
+        [parts[1]]
+      );
+      if(r.rowCount)isPublicAsset=true;
+    }
+    if(!r.rowCount)bad(sessionUser?'Imagem não encontrada.':'Faça login para continuar.',sessionUser?404:401);
+    let bytes:Uint8Array;
+    if(r.rows[0].storage_key){
+      const {data,error:downloadError}=await storageAdmin().storage.from(STORAGE_BUCKET).download(r.rows[0].storage_key);
+      if(downloadError||!data)bad('Imagem indisponível.',502);
+      bytes=new Uint8Array(await data!.arrayBuffer());
+    }else if(r.rows[0].bytes){
+      bytes=new Uint8Array(r.rows[0].bytes);
+    }else return bad('Imagem indisponível.',404);
+    return new NextResponse(new Blob([Buffer.from(bytes)]),{headers:{
+      'Content-Type':r.rows[0].mime,
+      'Cache-Control':isPublicAsset?'public,max-age=300':'private,max-age=3600',
+      'X-Content-Type-Options':'nosniff','Vary':'Cookie, Authorization'
+    }});
+  }
   const u=await viewer(req);
   if(u.status!=='approved')bad('Conta indisponível.',403);
   if(path.startsWith('platform/')&&requestedTenant)bad('A gestão global deve ser acessada pelo domínio principal.',403);
@@ -837,11 +888,13 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     },reviews:list.rows});
   }
   if(path==='shops/mine/status'&&method==='PATCH'){
-    const input=z.object({is_open:z.boolean()}).parse(await body(req));
+    const input=z.object({is_open:z.boolean().optional(),is_public:z.boolean().optional()})
+      .refine(v=>v.is_open!==undefined||v.is_public!==undefined,{message:'Informe o status a atualizar.'})
+      .parse(await body(req));
     const shop=await shopOwned(u,true);
     const updated=await query(
-      "UPDATE shops SET is_open=$1 WHERE id=$2 AND owner_id=$3 AND condominium_id=$4 AND status='approved' RETURNING *",
-      [input.is_open,shop.id,u.id,u.condominium_id]
+      "UPDATE shops SET is_open=COALESCE($1,is_open),is_public=COALESCE($2,is_public) WHERE id=$3 AND owner_id=$4 AND condominium_id=$5 AND status='approved' RETURNING *",
+      [input.is_open??null,input.is_public??null,shop.id,u.id,u.condominium_id]
     );
     if(!updated.rowCount)bad('Loja indisponível para alteração.',403);
     return out({shop:updated.rows[0]});
@@ -891,7 +944,7 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
           [shopId]
         );
         await tx.query(
-          "UPDATE shops SET status='deleted',is_open=false,name='Loja encerrada',description='',"+
+          "UPDATE shops SET status='deleted',is_open=false,is_public=false,name='Loja encerrada',description='',"+
           "whatsapp='',logo_image=NULL,cover_image=NULL,pickup_instructions='',lead_time='' WHERE id=$1",
           [shopId]
         );
@@ -929,7 +982,7 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
     if(method==='PATCH'){
       const shop=await shopOwned(u);
       const b=z.object({name:z.string().trim().min(3).max(75),description:z.string().max(500),
-        whatsapp:z.string().min(10).max(20),logo_image:z.string().nullable().optional(),is_open:z.boolean(),delivery_enabled:z.boolean(),
+        whatsapp:z.string().min(10).max(20),logo_image:z.string().nullable().optional(),is_open:z.boolean(),is_public:z.boolean().optional(),delivery_enabled:z.boolean(),
         pickup_enabled:z.boolean(),delivery_fee_cents:z.number().int().min(0).max(1_000_000).default(0),lead_time:z.string().max(100),pickup_instructions:z.string().max(250),
         cover_image:z.string().nullable().optional(),payment_methods:paymentMethodsSchema}).parse(await body(req));
       try{normalizeWhatsApp(b.whatsapp);}catch(e){bad(e instanceof Error?e.message:'WhatsApp inválido.');}
@@ -938,14 +991,14 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       const cover=await shopImagePath(b.cover_image,u.condominium_id,shop.id);
       const logo=await shopImagePath(b.logo_image,u.condominium_id,shop.id);
       const r=await query(
-        'UPDATE shops SET name=$1,description=$2,whatsapp=$3,is_open=$4,delivery_enabled=$5,pickup_enabled=$6,lead_time=$7,pickup_instructions=$8,cover_image=$9,logo_image=$12,delivery_fee_cents=$13,payment_methods=$14::text[] WHERE id=$10 AND condominium_id=$11 RETURNING *',
-        [b.name,b.description,b.whatsapp,b.is_open,b.delivery_enabled,b.pickup_enabled,b.lead_time,b.pickup_instructions,cover,shop.id,u.condominium_id,logo,b.delivery_fee_cents,b.payment_methods]);
+        'UPDATE shops SET name=$1,description=$2,whatsapp=$3,is_open=$4,delivery_enabled=$5,pickup_enabled=$6,lead_time=$7,pickup_instructions=$8,cover_image=$9,logo_image=$12,delivery_fee_cents=$13,payment_methods=$14::text[],is_public=COALESCE($15,is_public) WHERE id=$10 AND condominium_id=$11 RETURNING *',
+        [b.name,b.description,b.whatsapp,b.is_open,b.delivery_enabled,b.pickup_enabled,b.lead_time,b.pickup_instructions,cover,shop.id,u.condominium_id,logo,b.delivery_fee_cents,b.payment_methods,b.is_public??null]);
       return out({shop:r.rows[0]});
     }
   }
   if(parts[0]==='shops'&&parts[1]&&parts[1]!=='mine'&&method==='GET'){
     if(!uuid(parts[1])&&!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(parts[1]))bad('Loja inválida.');
-    const s=await query("SELECT id,name,slug,description,cover_image,logo_image,is_open,delivery_enabled,pickup_enabled,delivery_fee_cents,payment_methods,lead_time,pickup_instructions,(owner_id=$3) AS is_owner FROM shops WHERE (id::text=$1 OR slug=$1) AND condominium_id=$2 AND status='approved'",[parts[1],u.condominium_id,u.id]);
+    const s=await query("SELECT id,name,slug,description,cover_image,logo_image,is_open,COALESCE(is_public,false) AS is_public,delivery_enabled,pickup_enabled,delivery_fee_cents,payment_methods,lead_time,pickup_instructions,(owner_id=$3) AS is_owner FROM shops WHERE (id::text=$1 OR slug=$1) AND condominium_id=$2 AND status='approved'",[parts[1],u.condominium_id,u.id]);
     if(!s.rowCount)bad('Loja não encontrada.',404);
     const p=await query("SELECT p.id,p.shop_id,p.category_id,p.name,p.description,p.price_cents,p.promo_price_cents,p.image_url,"+buyerAvailableStockSQL+",p.visibility,p.lead_time,p.option_groups FROM products p WHERE shop_id=$1 AND condominium_id=$2 AND visibility<>'hidden' AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM categories c WHERE c.id=p.category_id AND c.condominium_id=p.condominium_id AND c.is_active=true) ORDER BY created_at DESC",[s.rows[0].id,u.condominium_id]);
     return out({shop:s.rows[0],products:p.rows});
@@ -1003,37 +1056,6 @@ async function processApi({req,method,parts}:Args):Promise<NextResponse> {
       );
       return out({url:'/api/media/'+r.rows[0].id},201);
     }catch(e){await storageAdmin().storage.from(STORAGE_BUCKET).remove([objectKey]);throw e;}
-  }
-  if(parts[0]==='media'&&parts[1]&&method==='GET'){
-    if(!uuid(parts[1]))bad('Arquivo inválido.');
-    let r=await query('SELECT mime,bytes,storage_key,user_id FROM media_assets WHERE condominium_id=$1 AND id=$2',[u.condominium_id,parts[1]]);
-    // A global administrator may preview ONLY a cross-tenant ad image.
-    // Fair, giveaway, draft, seller and personal images stay tenant-scoped,
-    // even when their media_assets row has no shop_id or user_id.
-    if(!r.rowCount&&u.is_superadmin){
-      r=await query(
-        "SELECT m.mime,m.bytes,m.storage_key,m.user_id FROM media_assets m "+
-        "WHERE m.id=$1 AND m.shop_id IS NULL AND m.user_id IS NULL "+
-        "AND (m.storage_key LIKE (m.condominium_id::text || '/ads/%') "+
-        "OR EXISTS(SELECT 1 FROM advertising_campaigns a WHERE a.condominium_id=m.condominium_id "+
-        "AND a.image_url='/api/media/' || m.id::text))",
-        [parts[1]]
-      );
-    }
-    if(!r.rowCount)bad('Imagem não encontrada.',404);
-    if(r.rows[0].user_id&&r.rows[0].user_id!==u.id)bad('Foto pessoal indisponível.',403);
-    let bytes:Uint8Array;
-    if(r.rows[0].storage_key){
-      const {data,error:downloadError}=await storageAdmin().storage.from(STORAGE_BUCKET).download(r.rows[0].storage_key);
-      if(downloadError||!data)bad('Imagem indisponível.',502);
-      bytes=new Uint8Array(await data!.arrayBuffer());
-    }else if(r.rows[0].bytes){
-      bytes=new Uint8Array(r.rows[0].bytes);
-    }else return bad('Imagem indisponível.',404);
-    return new NextResponse(new Blob([Buffer.from(bytes)]),{headers:{
-      'Content-Type':r.rows[0].mime,'Cache-Control':'private,max-age=3600',
-      'X-Content-Type-Options':'nosniff','Vary':'Cookie, Authorization'
-    }});
   }
   if(path==='products'&&method==='POST'){
     const shop=await shopOwned(u,true);
