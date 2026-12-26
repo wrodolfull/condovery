@@ -14,6 +14,7 @@ import {AdminDirectory} from '@/components/AdminDirectory';
 import {Giveaways} from '@/components/Giveaways';
 import {RoundedStars} from '@/components/RoundedStars';
 import {ImageCropper,type ImageKind} from '@/components/ImageCropper';
+import {PublicShopView,type PublicShopPayload} from '@/components/PublicShopView';
 import {PasswordFeedback} from '@/components/PasswordFeedback';
 import {isValidPassword} from '@/lib/password-policy';
 import {clientUUID} from '@/lib/client-uuid';
@@ -35,7 +36,7 @@ import {IMAGE_MIME_TYPES, imageSizeIsAllowed} from '@/lib/image-limits';
 import {selectedOptions, selectionBounds, changeOptionSelection, optionSelectionMax, previewExtrasTotal, arrivalInstructionOptions, toggleArrivalInstruction, type OptionGroup, type Selection} from '@/lib/orders';
 import {
   ArrowLeft, ArrowRight, Bell, Building2, CakeSlice, Check, CheckCircle2, ChevronDown, ChevronRight,
-  CircleHelp, Clock3, Coffee, Eye, Gift, Heart, Home, ImagePlus, LayoutGrid, LogOut, MapPin,
+  CircleHelp, Clock3, Coffee, Eye, Gift, Globe, Heart, Home, ImagePlus, LayoutGrid, Lock, LogOut, MapPin,
   Menu, Megaphone, MessageCircle, FileText, Minus, Package, Pencil, Plus, Receipt, Search, Settings, Share2, ShieldCheck, ShoppingBag, ShoppingBasket,
   SlidersHorizontal, Sparkles, Store, Tag, Trash2, Truck, UserRound, Utensils, X, Shirt, Sandwich,
   Pizza, IceCreamCone, Wrench, HeartPulse, House, Smartphone, PauseCircle, PlayCircle
@@ -43,7 +44,7 @@ import {
 
 type Viewer={id:string;condominium_id:string;name:string;email:string;phone:string;avatar_image:string|null;role:'admin'|'resident';status:'pending'|'approved'|'suspended';tower:string;apartment:string;condominium_name:string;condominium_slug?:string;towers:string[];is_superadmin?:boolean};
 type Category={id:string;name:string;icon:string;is_active?:boolean};
-type Shop={id:string;slug:string;name:string;description:string;cover_image:string|null;logo_image:string|null;status?:string;is_open:boolean;is_owner?:boolean;delivery_enabled:boolean;delivery_fee_cents:number;pickup_enabled:boolean;lead_time:string;pickup_instructions?:string;whatsapp?:string;payment_methods:PaymentMethod[]};
+type Shop={id:string;slug:string;name:string;description:string;cover_image:string|null;logo_image:string|null;status?:string;is_open:boolean;is_public?:boolean;is_owner?:boolean;delivery_enabled:boolean;delivery_fee_cents:number;pickup_enabled:boolean;lead_time:string;pickup_instructions?:string;whatsapp?:string;payment_methods:PaymentMethod[]};
 type Product={id:string;shop_id:string;shop_name?:string;is_open?:boolean;visibility:'available'|'unavailable'|'hidden';category_id:string;name:string;description:string;price_cents:number;promo_price_cents:number|null;image_url:string|null;stock:number|null;is_available?:boolean;lead_time?:string;is_featured?:boolean;option_groups?:OptionGroup[]};
 type Order={id:string;code:number;status:string;has_review?:boolean;can_review?:boolean;is_own_shop?:boolean;total_cents:number;shop_name:string;buyer_name:string;buyer_phone:string;tower:string;apartment:string;fulfillment:string;delivery_day:string|null;delivery_window:string;delivery_instructions:string[];note:string;subtotal_cents:number;delivery_fee_cents:number;payment_method?:PaymentMethod|null;items:{name:string;quantity:number;unit_price_cents:number;note:string;options?:{group:string;name:string;price_cents:number;quantity?:number}[]}[];created_at:string};
 type ReviewStatus='pending'|'approved'|'rejected';
@@ -266,9 +267,10 @@ export default function Page(){
   const [reviewRating,setReviewRating]=useState(0);
   const [reviewText,setReviewText]=useState('');
   const [sharedShopId,setSharedShopId]=useState<string|null>(null);
-  const [sharedShopWelcome,setSharedShopWelcome]=useState<{shop:string;condominium:string}|null>(null);
+  const [sharedShopWelcome,setSharedShopWelcome]=useState<{shop:string;condominium:string;is_public?:boolean}|null>(null);
+  const [publicShopView,setPublicShopView]=useState<PublicShopPayload|null>(null);
   const [sharedShopChoice,setSharedShopChoice]=useState(false);
-  const [shareFallback,setShareFallback]=useState<{link:string;name:string}|null>(null);
+  const [shareFallback,setShareFallback]=useState<{link:string;name:string;shopId?:string}|null>(null);
   const [selectedProduct,setSelectedProduct]=useState<Product|null>(null);
   const [qty,setQty]=useState(1);
   const [itemNote,setItemNote]=useState('');
@@ -496,7 +498,7 @@ export default function Page(){
     const scope=shopDraftKey(u.id,u.condominium_id,data.shop?.id??null);
     const server:ShopDraft=data.shop?{
       name:data.shop.name,description:data.shop.description,whatsapp:data.shop.whatsapp??'',
-      is_open:data.shop.is_open,delivery_enabled:data.shop.delivery_enabled,delivery_fee_cents:data.shop.delivery_fee_cents??0,pickup_enabled:data.shop.pickup_enabled,
+      is_open:data.shop.is_open,is_public:Boolean(data.shop.is_public),delivery_enabled:data.shop.delivery_enabled,delivery_fee_cents:data.shop.delivery_fee_cents??0,pickup_enabled:data.shop.pickup_enabled,
       lead_time:data.shop.lead_time??'',pickup_instructions:data.shop.pickup_instructions??'',cover_image:data.shop.cover_image??'',logo_image:data.shop.logo_image??'',payment_methods:allowedPaymentMethods(data.shop.payment_methods)
     }:blankShopDraft();
     if(scope!==shopDraftScopeRef.current){
@@ -636,7 +638,16 @@ export default function Page(){
       setSharedShopId(link);
       const shareParams=new URLSearchParams({slug:link});
       if(fromPath?.condominiumSlug)shareParams.set('condominio',fromPath.condominiumSlug);
-      fetch('/api/share/shop?'+shareParams.toString()).then(async response=>response.ok?response.json():null).then(data=>{if(data)setSharedShopWelcome({shop:data.shop,condominium:data.condominium});}).catch(()=>{});
+      fetch('/api/share/shop?'+shareParams.toString()).then(async response=>response.ok?response.json():null).then(data=>{
+        if(!data)return;
+        setSharedShopWelcome({shop:data.shop,condominium:data.condominium,is_public:Boolean(data.is_public)});
+        if(data.is_public){
+          fetch('/api/share/shop/view?'+shareParams.toString())
+            .then(async res=>res.ok?res.json():null)
+            .then(viewData=>{if(viewData)setPublicShopView(viewData);})
+            .catch(()=>{});
+        }
+      }).catch(()=>{});
     }
     api<{google:boolean;passwordRecovery:boolean}>('auth/providers').then(r=>{
       setGoogleEnabled(r.google);setPasswordRecoveryEnabled(r.passwordRecovery);
@@ -995,7 +1006,7 @@ export default function Page(){
   async function shareShop(id:string,name:string){
     const shop=home.shops.find(item=>item.id===id)??(selectedShop?.shop.id===id?selectedShop.shop:null)??(myShop?.id===id?myShop:null);
     const link=new URL(shop?.slug?shopSharePath(shop.slug,viewer?.condominium_slug):'/?loja='+encodeURIComponent(id),window.location.origin).toString();
-    setShareFallback({link,name});
+    setShareFallback({link,name,shopId:id});
   }
   async function copyShopLink(link:string){
     try{
@@ -1226,6 +1237,22 @@ export default function Page(){
       notify(result.shop.is_open?'Loja aberta e aceitando pedidos.':'Loja fechada. Novos pedidos estão bloqueados.');
     }catch(e){fail(e);}finally{setBusy(false);}
   }
+  async function toggleShopPublic(nextPublic?:boolean){
+    if(!myShop||myShop.status!=='approved')return;
+    const target=nextPublic??!myShop.is_public;
+    setBusy(true);setError('');
+    try{
+      const result=await api<{shop:Shop}>('shops/mine/status',{
+        method:'PATCH',body:payload({is_public:target})
+      });
+      setMyShop(result.shop);
+      setShopForm(current=>({...current,is_public:Boolean(result.shop.is_public)}));
+      setSelectedShop(prev=>prev&&prev.shop.id===result.shop.id?{...prev,shop:{...prev.shop,is_public:Boolean(result.shop.is_public)}}:prev);
+      notify(result.shop.is_public
+        ?'Loja pública ativada: qualquer pessoa com o link pode visualizar seus itens, mas somente moradores do condomínio podem comprar.'
+        :'Loja privada: somente moradores do condomínio podem visualizar e comprar.');
+    }catch(e){fail(e);}finally{setBusy(false);}
+  }
   async function deleteShop(e:React.FormEvent){
     e.preventDefault();
     if(shopDeleteConfirmation!=='EXCLUIR LOJA')return;
@@ -1397,7 +1424,11 @@ export default function Page(){
       <button className="text-button" onClick={()=>{setAuthMode('login');setError('');}}>Voltar ao login</button>
     </section>
   </main>;
-  if(!viewer&&sharedShopId&&sharedShopWelcome&&!sharedShopChoice&&authMode==='login')return <main className="auth-layout">
+  if(!viewer&&sharedShopId&&publicShopView&&!sharedShopChoice&&authMode==='login')return <PublicShopView
+    data={publicShopView}
+    onLogin={()=>{setSharedShopChoice(true);setAuthMode('login');}}
+    onRegister={()=>{setSharedShopChoice(true);setAuthMode('register');}}/>;
+  if(!viewer&&sharedShopId&&sharedShopWelcome&&!sharedShopWelcome.is_public&&!sharedShopChoice&&authMode==='login')return <main className="auth-layout">
     <div className="auth-aside"><div className="auth-logo">elevadoor<span>.</span></div>
       <IllustrationSlot className="auth-art" src={artwork.login} alt="Boas-vindas ao Elevadoor" eager fallback={<img src="/hero.png" alt=""/>}/>
       <h1>Seu condomínio mais perto de você!</h1><p>Compre dos seus vizinhos. Apoie comércios locais. Receba no seu condomínio.</p>
@@ -2283,6 +2314,19 @@ export default function Page(){
             <label>Prazo de preparo<input maxLength={100} value={shopForm.lead_time} onChange={e=>updateShopForm(s=>({...s,lead_time:e.target.value}))} placeholder="Ex.: Até 2 horas"/></label>
             <label>Orientações para retirada<textarea rows={2} maxLength={250} value={shopForm.pickup_instructions} onChange={e=>updateShopForm(s=>({...s,pickup_instructions:e.target.value}))}/></label>
             <p className="muted seller-pause-note">Para abrir ou fechar a loja imediatamente, use o botão {myShop.is_open?'Fechar loja':'Abrir loja'} no topo deste painel.</p>
+            <div className="shop-public-setting">
+              <label className="check-label">
+                <input type="checkbox" checked={shopForm.is_public} onChange={e=>{
+                  const next=e.target.checked;
+                  updateShopForm(s=>({...s,is_public:next}));
+                  notify(next
+                    ?'Loja pública selecionada: qualquer pessoa com o link poderá visualizar seus itens, mas somente moradores do condomínio podem comprar. Salve para aplicar.'
+                    :'Loja privada selecionada: somente moradores do condomínio poderão visualizar e comprar. Salve para aplicar.');
+                }}/>
+                <span>Loja pública (visualização aberta por link)</span>
+              </label>
+              <small>Quando ativada, qualquer pessoa que receber o link pode visualizar sua loja e produtos, mas somente moradores do condomínio podem comprar.</small>
+            </div>
             <label className="check-label"><input type="checkbox" checked={shopForm.delivery_enabled} onChange={e=>updateShopForm(s=>({...s,delivery_enabled:e.target.checked}))}/> Oferecer entrega</label>
             {shopForm.delivery_enabled&&<label>Taxa de entrega (R$)
               <MoneyInput cents={shopForm.delivery_fee_cents}
@@ -2493,6 +2537,19 @@ export default function Page(){
             <p>{shareFallback.name}</p></div>
             <button type="button" aria-label="Fechar opções de compartilhamento" onClick={()=>setShareFallback(null)}><X size={19}/></button>
           </div>
+          {myShop&&myShop.status==='approved'&&shareFallback.shopId===myShop.id&&<div className="share-public-box">
+            <div className="share-public-copy">
+              <strong>{myShop.is_public?<><Globe size={14}/> Loja pública</>:<><Lock size={14}/> Loja privada</>}</strong>
+              <small>{myShop.is_public
+                ?'Qualquer pessoa com o link pode visualizar seus itens, mas somente moradores do condomínio podem comprar.'
+                :'Somente moradores do condomínio podem acessar este link e comprar.'}</small>
+            </div>
+            <button type="button" disabled={busy}
+              className={'share-public-toggle'+(myShop.is_public?' is-public':'')}
+              onClick={()=>void toggleShopPublic()}>
+              {myShop.is_public?'Tornar privada':'Tornar pública'}
+            </button>
+          </div>}
           <div className="share-social-grid">
             {[
               {label:'WhatsApp',key:'whatsapp',href:'https://wa.me/?text='+encodeURIComponent('Conheça esta loja no Elevadoor! '+shareFallback.link)},

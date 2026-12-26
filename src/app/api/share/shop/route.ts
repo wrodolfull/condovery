@@ -16,9 +16,9 @@ export async function GET(req:NextRequest){
   let scope='';
   if(tenant){params.push(tenant.id);scope+=' AND s.condominium_id=$'+params.length;}
   if(condo){params.push(condo);scope+=' AND c.slug=$'+params.length;}
-  const found=await query<{shop:string;condominium:string;condominium_slug:string}>(
-    "SELECT s.name AS shop,c.name AS condominium,c.slug AS condominium_slug FROM shops s JOIN condominiums c ON c.id=s.condominium_id "+
+  const found=await query<{shop:string;condominium:string;condominium_slug:string;is_public:boolean}>(
+    "SELECT s.name AS shop,c.name AS condominium,c.slug AS condominium_slug,COALESCE(s.is_public,false) AS is_public FROM shops s JOIN condominiums c ON c.id=s.condominium_id "+
     "WHERE s.slug=$1 AND s.status='approved' AND c.is_active=true"+scope+" LIMIT 1",params);
   if(!found.rowCount)return NextResponse.json({error:'Loja não encontrada.'},{status:404});
-  return NextResponse.json(found.rows[0],{headers:{'Cache-Control':'public, s-maxage=300','Vary':'Host'}});
+  return NextResponse.json(found.rows[0],{headers:{'Cache-Control':'public, s-maxage=60','Vary':'Host'}});
 }
