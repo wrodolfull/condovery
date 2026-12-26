@@ -76,26 +76,26 @@ export function PublicShopView({
 
   return (
     <div className="app-shell public-shop-shell">
-      <header className="topbar public-shop-topbar">
-        <div className="topbar-inner">
-          <div className="brand-wordmark" aria-label="Elevadoor">elevadoor<span>.</span></div>
-          <div className="public-shop-top-actions">
-            <button type="button" className="outline-button" onClick={onLogin}>Sou morador · Entrar</button>
-          </div>
+      <header className="app-header">
+        <div className="header-inner public-shop-header-inner">
+          <span className="brand" aria-label="Elevadoor">elevadoor<span>.</span></span>
+          <button type="button" className="outline-button public-shop-login-btn" onClick={onLogin}>
+            Sou morador · Entrar
+          </button>
         </div>
       </header>
 
-      <main className="page-shell public-shop-main">
-        <div className="public-shop-banner" role="status">
-          <div className="public-shop-banner-copy">
-            <strong><Globe size={15}/> Visualização pública · {condominium.name}</strong>
-            <span>Você pode conhecer esta loja e seus itens. Compras são exclusivas para moradores do condomínio.</span>
-          </div>
-          <div className="public-shop-banner-actions">
-            <button type="button" className="primary-button" onClick={onLogin}>Entrar <ArrowRight size={16}/></button>
-            <button type="button" className="outline-button" onClick={onRegister}>Criar conta</button>
-          </div>
+      <div className="public-shop-strip" role="status">
+        <div className="public-shop-strip-inner">
+          <span className="public-shop-strip-text">
+            <Globe size={13}/>
+            <span>Visualização pública · Só moradores do <strong>{condominium.name}</strong> podem comprar</span>
+          </span>
+          <button type="button" className="public-shop-strip-link" onClick={onRegister}>Criar conta</button>
         </div>
+      </div>
+
+      <main className="content public-shop-main">
 
         <div className={'shop-cover'+(!shop.is_open?' is-shop-closed':'')}>
           {shop.cover_image?<img src={shop.cover_image} alt={'Capa '+shop.name}/>:<div className="shop-cover-fallback"><Store size={62}/></div>}
